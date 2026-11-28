@@ -5,18 +5,24 @@ stable (`{rule}:{server_id}[:{subject}]`), so acknowledgements, history or alert
 
 Rules are plain functions registered with `@rule(...)`. They receive a `ServerState` and a `Context` and yield
 `Finding`s; the engine turns findings into `Issue`s. Other modules add rules the same way, without touching the engine.
+
+Each rule also says what to read again to recheck one of its issues on demand (`recheck`, see `RECHECKS`), so that the
+user does not wait for the next scheduled refresh after fixing something (see `models.healthRecheck`).
 """
 
 from dataclasses import dataclass, field
 from functools import cached_property
 import time
-from typing import Callable, Iterable, List, Optional
+from typing import Callable, Iterable, List, Optional, Union
 
 from application import redisModel
 
 SEVERITIES = ("critical", "warning", "info")
 SEVERITY_RANK = {severity: rank for rank, severity in enumerate(SEVERITIES)}
 CATEGORIES = ("availability", "version", "workers", "sync", "services", "config", "freshness", "users", "queries")
+# What a recheck reads again: a connection test, a full refresh of the server, one sync link, one saved query on the
+# server, or the organisations of the servers an issue names
+RECHECKS = ("connection", "refresh", "link", "saved_query", "organisations")
 
 DEFAULT_WORKER_WARNING_THRESHOLD = 10
 DEFAULT_WORKER_DANGER_THRESHOLD = 100
@@ -51,6 +57,7 @@ class Issue:
     evidence: dict = field(default_factory=dict)
     action: Optional[dict] = None
     first_seen: Optional[int] = None
+    recheck: str = "refresh"
 
     def to_dict(self) -> dict:
         return {
@@ -66,6 +73,7 @@ class Issue:
             "evidence": plain_copy(self.evidence),
             "action": plain_copy(self.action),
             "first_seen": self.first_seen,
+            "recheck": self.recheck,
         }
 
 
@@ -177,28 +185,43 @@ def section_error(value) -> Optional[str]:
     return None
 
 
+Recheck = Union[str, Callable[[Optional[str]], str]]
+
+
 @dataclass
 class Rule:
     name: str
     category: str
     evaluate: Callable[[ServerState, Context], Iterable[Finding]]
     requires_reachable: bool = True
+    recheck: Recheck = "refresh"
+
+    def recheck_of(self, subject: Optional[str]) -> str:
+        """What a recheck of this rule's issue about `subject` reads again"""
+        kind = self.recheck(subject) if callable(self.recheck) else self.recheck
+        if kind not in RECHECKS:
+            raise ValueError(f"Rule `{self.name}` gave an unknown recheck `{kind}`")
+        return kind
 
 
 RULES: List[Rule] = []
 
 
-def rule(name: str, category: str, requires_reachable: bool = True):
+def rule(name: str, category: str, requires_reachable: bool = True, recheck: Recheck = "refresh"):
     """Register a rule. Rules with `requires_reachable` (the default) read the snapshot's content; they are skipped
     while the server fails its connection test, so that one root cause is reported once and old data does not
-    produce misleading issues"""
+    produce misleading issues. `recheck` is one of `RECHECKS` (a full refresh by default), or a function of the
+    finding's subject when the rule reads several sources"""
     if category not in CATEGORIES:
         raise ValueError(f"Unknown category `{category}`")
+    if not callable(recheck) and recheck not in RECHECKS:
+        raise ValueError(f"Unknown recheck `{recheck}`")
 
     def decorator(fn):
         if any(registered.name == name for registered in RULES):
             raise ValueError(f"Rule `{name}` is already registered")
-        RULES.append(Rule(name=name, category=category, evaluate=fn, requires_reachable=requires_reachable))
+        RULES.append(Rule(name=name, category=category, evaluate=fn, requires_reachable=requires_reachable,
+                          recheck=recheck))
         return fn
     return decorator
 
@@ -231,6 +254,7 @@ def _runRules(rules: Iterable[Rule], state: ServerState, ctx: Context) -> List[I
                 subject=subject,
                 evidence=finding.evidence,
                 action=finding.action,
+                recheck=registered.recheck_of(subject),
             ))
     return issues
 
