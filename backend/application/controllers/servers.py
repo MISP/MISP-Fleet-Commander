@@ -121,6 +121,21 @@ def edit(user):
     return serverSchema.dump(server)
 
 
+@BPserver.route('/servers/pin/<int:server_id>', methods=['POST'])
+@token_required
+def pin(user, server_id):
+    """Pin a server to the top of its fleet's table, or unpin it: `{"pinned": true|false}`"""
+    server = serverModel.getForUser(user, server_id)
+    if server is None:
+        abort(404)
+    pinned = (request.get_json(silent=True) or {}).get('pinned')
+    if not isinstance(pinned, bool):
+        abort(400, '`pinned` must be true or false')
+    server.pinned = pinned
+    db.session.commit()
+    return jsonify({'id': server.id, 'pinned': server.pinned})
+
+
 @BPserver.route('/servers/delete', methods=['DELETE', 'POST'])
 @token_required
 def delete(user):

@@ -173,6 +173,11 @@ class Server(BaseModel):
                         db.ForeignKey('fleets.id'),
                         nullable=False,
                         index=True)
+    # Pinned servers stay at the top of their fleet's table. A server has one owner, so the pin is theirs
+    pinned = db.Column(db.Boolean,
+                       nullable=False,
+                       default=False,
+                       server_default='0')
     # server_query_id = db.Column(db.Integer,
     #                     db.ForeignKey('server_queries.id'),
     #                     nullable=True,
