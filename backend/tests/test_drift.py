@@ -335,6 +335,8 @@ def test_full_refresh_lists_the_content_rules_need(fleet, client, auth_headers, 
         "/users/statistics": {"stats": {}},
         **CONTENT_ANSWERS,
     }
+    from test_flow_config import EMPTY_FLOW_ANSWERS
+    answers = {**EMPTY_FLOW_ANSWERS, **answers}
     requested = []
 
     async def fakeFetcher(server, urls, timeout=300):

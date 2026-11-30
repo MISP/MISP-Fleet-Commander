@@ -1,6 +1,6 @@
 import json
 import time
-from typing import Union
+from typing import Optional, Union
 
 import mispql
 
@@ -28,6 +28,8 @@ KEY_QUERY_DESCRIBE = 'query-describe'
 # they expire
 KEY_QUERY_ROWS = 'mispql-rows'
 KEY_FLEET_ORG_FINDINGS = 'fleet-org-findings'
+# The API requests of the sync users' keys over 24 h, per organisation (models/metrics.py): latest only, no expiry
+KEY_SERVER_SYNC_ORGS = 'server-sync-orgs'
 
 
 def saveServerInfo(server_uuid: int, info: dict) -> bool:
@@ -64,11 +66,22 @@ def getServerStatus(server_uuid: str) -> Union[None, dict]:
     return json.loads(statusText)
 
 
+def saveServerSyncOrgs(server_uuid: str, orgs: list, now: Optional[int] = None) -> bool:
+    """`{timestamp, orgs}`: see `metricCatalogue.syncOrgActivity`"""
+    entry = {'timestamp': int(time.time()) if now is None else now, 'orgs': orgs}
+    return redisClient.set(f"{KEY_SERVER_SYNC_ORGS}:{server_uuid}", json.dumps(entry))
+
+
+def getServerSyncOrgs(server_uuid: str) -> Union[None, dict]:
+    text = redisClient.get(f"{KEY_SERVER_SYNC_ORGS}:{server_uuid}")
+    return json.loads(text) if text is not None else None
+
+
 def deleteServerData(server_uuid: str, server_id: Union[int, None] = None) -> None:
     """Forget everything cached about a server: needed now that snapshots no longer expire"""
     keys = [f"{key}:{server_uuid}" for key in (
         KEY_SERVER_INFO, KEY_SERVER_STATUS, KEY_SERVER_WATCHED,
-        KEY_SERVER_ORGANISATIONS, KEY_SERVER_SHARING_GROUPS, KEY_SERVER_ORG_DIGEST,
+        KEY_SERVER_ORGANISATIONS, KEY_SERVER_SHARING_GROUPS, KEY_SERVER_ORG_DIGEST, KEY_SERVER_SYNC_ORGS,
     )]
     if server_id is not None:
         keys.append(f"{KEY_HEALTH_FIRST_SEEN}:{server_id}")

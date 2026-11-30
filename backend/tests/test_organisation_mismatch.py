@@ -265,8 +265,9 @@ def refreshed(monkeypatch):
     """Runs a full refresh with canned answers; returns the URLs asked"""
     from application import redisModel
     import application.models.servers as serverModel
+    from test_flow_config import EMPTY_FLOW_ANSWERS
     requested = []
-    answers = copy.deepcopy(REFRESH_ANSWERS)
+    answers = {**copy.deepcopy(EMPTY_FLOW_ANSWERS), **copy.deepcopy(REFRESH_ANSWERS)}
 
     async def fakeFetcher(server, urls, timeout=300):
         requested.extend(urls)
@@ -285,7 +286,8 @@ def refreshed(monkeypatch):
 def test_full_refresh_lists_organisations_only_with_another_server_to_compare(fleet, digests, published, refreshed):
     from application.models import organisations
     alpha, beta, gamma, solo = fleet["servers"]
-    assert INDEX not in refreshed(solo)
+    # Listed for the data flow all the same, but not kept as a digest: there is nothing to compare it with
+    assert refreshed(solo).count(INDEX) == 1
     assert digests.readDigest(solo) is None
 
     assert refreshed(alpha).count(INDEX) == 1

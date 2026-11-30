@@ -142,6 +142,37 @@ def test_api_requests_by_who_made_them(monkeypatch):
         == (1777, 300, 221)
 
 
+def test_sync_requests_per_organisation(monkeypatch):
+    """For the Strategic View: the sync users' requests summed per organisation, never a key or an email. Older
+    MISPs name the organisation only in `meta`"""
+    from application import redisModel
+    from application.models.metrics import collect, fetchServerMetrics
+    widget = ownActivity(FIXTURE)
+    partner = {"id": 5, "name": "PARTNER", "uuid": "55555555-5555-4555-8555-555555555555"}
+    widget["data"] += [
+        {"type": "user", "name": "sync@partner.test", "meta": "key ef01 · PARTNER · Sync user", "badge": 300,
+         "drilldown": "/auth_keys/view/10", "org": partner},
+        {"type": "user", "name": "sync2@partner.test", "meta": "key ef02 · PARTNER · Sync user", "badge": 50,
+         "drilldown": "/auth_keys/view/11", "org": partner},
+        {"type": "user", "name": "sync@old.test", "meta": "key ef03 · OLD ORG · Sync user", "badge": 400,
+         "drilldown": "/auth_keys/view/12"},
+    ]
+    FakeMisp({"api_activity_widget": widget}).install(monkeypatch)
+    result = fetchServerMetrics(target(), backfilledState(read_at=int(time.time()) - 600), 600)
+    assert result["sync_orgs"] == [
+        {"uuid": None, "name": "OLD ORG", "requests_24h": 400, "keys": 1},
+        {"uuid": partner["uuid"], "name": "PARTNER", "requests_24h": 350, "keys": 2}]
+    assert "sync@partner.test" not in json.dumps(result["sync_orgs"]) and "ef01" not in json.dumps(result["sync_orgs"])
+
+    class Server:
+        id, uuid, fleet_id, name, url, authkey, skip_ssl = 999, "sync-orgs-test", None, "misp", "https://misp.test", \
+            "k" * 40, False
+    monkeypatch.setattr("application.models.metrics.storeCollection", lambda server_id, result: object())
+    collect([Server()], 600, 1)
+    assert redisModel.getServerSyncOrgs("sync-orgs-test")["orgs"] == result["sync_orgs"]
+    redisModel.deleteServerData("sync-orgs-test")
+
+
 def test_roles_are_read_only_when_a_key_needs_them(monkeypatch):
     """Only unknown keys and Fleet Commander's own: nothing to sort by role"""
     from application.models.metrics import fetchServerMetrics

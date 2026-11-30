@@ -15,6 +15,7 @@ from application.marshmallowSchemas import ServerSchema, serverQuerySchema
 
 from application.models.utils import asyncFetcher, asyncFetcherManyServer
 from application.models import baselineDrift
+import application.models.flowConfig as flowConfigModel
 import application.models.organisations as organisationModel
 import application.models.queryCapability as queryCapabilityModel
 
@@ -202,11 +203,13 @@ def getServerInfo(server_id, cache=True) -> Union[dict, None]:
         return None
 
 def fetchServerInfo(server, use_cache=True):
+    previousResult = previousQueryResult(server)
     serverSettings = mispGetRequest(server, '/servers/serverSettings/diagnostics/light:1', nocache=not use_cache)
     serverUsage = mispGetRequest(server, '/users/statistics', nocache=not use_cache)
     serverUser = mispGetRequest(server, '/users/view/me', nocache=not use_cache)
     connectedServers = stripRemoteAuthkeys(mispGetRequest(server, '/servers/index', nocache=not use_cache))
     connectedServers = attachConnectedServerStatus(server, connectedServers)
+    flowConfigModel.carryRemoteIdentity(connectedServers, previousResult.get('connectedServers'))
     userRegistrations = summarizeRegistrations(mispGetRequest(server, '/users/registrations', nocache=not use_cache))
     contentPlan = baselineDrift.contentPlanOfFleet(server.fleet_id)
     contentUrls, organisationIndex = contentRequests(server, contentPlan)
@@ -220,6 +223,8 @@ def fetchServerInfo(server, use_cache=True):
         'userRegistrations': userRegistrations,
         'serverContent': serverContent
     }
+    # The data flow's configuration is read by the background refresh only
+    server_query.update(flowConfigModel.carriedSections(previousResult))
     if contentPlan:
         server_query['baselineState'] = contentPlan.state([answers[url] for url in contentPlan.urls])
     fullQuery = {
@@ -313,7 +318,12 @@ async def fetchServerInfoAsync(server, clientSocketEmitterUpdateFuns):
     # about them
     contentPlan = baselineDrift.contentPlanOfFleet(server.fleet_id)
     contentUrls, organisationIndex = contentRequests(server, contentPlan)
-    results = await asyncFetcher(server, urls + contentUrls)
+    # Sharing groups, blocklists, sync roles and users: what the data flow of the Strategic View reads
+    previousResult = previousQueryResult(server)
+    flow = flowConfigModel.Collection(previousResult)
+    flowUrls = flow.firstRoundUrls(urls + contentUrls)
+    results = await asyncFetcher(server, urls + contentUrls + flowUrls)
+    answers = dict(zip(urls + contentUrls + flowUrls, results))
     serverSettings = results[0]
     serverUser = results[1]
     connectedServers = stripRemoteAuthkeys(results[2])
@@ -328,6 +338,7 @@ async def fetchServerInfoAsync(server, clientSocketEmitterUpdateFuns):
         'userRegistrations': userRegistrations,
         'serverContent': serverContent
     }
+    server_query.update(flow.readFirstRound(answers.get, serverSettings, connectedServers))
     if contentPlan:
         server_query['baselineState'] = contentPlan.state(results[len(urls):len(urls) + len(contentPlan.urls)])
     fullQuery = {
@@ -345,19 +356,29 @@ async def fetchServerInfoAsync(server, clientSocketEmitterUpdateFuns):
         organisationModel.listedByRefresh(server, results[len(urls) + contentUrls.index(organisationIndex)])
 
     connectedServers = await attachConnectedServerStatusAsync(server, connectedServers)
+    flowConfigModel.carryRemoteIdentity(connectedServers, previousResult.get('connectedServers'))
     savePartialInfo(server, "connectedServers", connectedServers)
     if "udpate_server_connection_list" in clientSocketEmitterUpdateFuns:
         clientSocketEmitterUpdateFuns['udpate_server_connection_list'](server, connectedServers)
 
     # A server none of these requests reached would only make the usage statistics wait for the timeout again
     if not all(isUnanswered(result) for result in results):
-        serverUsageResult = await asyncFetcher(server, ["/users/statistics"])
-        serverUsage = serverUsageResult[0]
+        secondUrls = ["/users/statistics"] + flow.secondRoundUrls()
+        secondResults = await asyncFetcher(server, secondUrls)
+        serverUsage = secondResults[0]
         savePartialInfo(server, "serverUsage", serverUsage)
         if "udpate_server_usage" in clientSocketEmitterUpdateFuns:
             clientSocketEmitterUpdateFuns["udpate_server_usage"](server, serverUsage)
+        savePartialInfos(server, flow.readSecondRound(dict(zip(secondUrls, secondResults)).get))
     publishHealth(server)
     return fullQuery
+
+
+def previousQueryResult(server) -> dict:
+    """The `query_result` of the server's last snapshot, `{}` when there is none"""
+    previous = redisModel.getServerInfo(server.uuid)
+    result = previous.get('query_result') if isinstance(previous, dict) else None
+    return result if isinstance(result, dict) else {}
 
 
 def isUnanswered(result) -> bool:
@@ -464,6 +485,7 @@ async def testServerLinksAsync(server, callbacks: dict, remote_server_id=None) -
                         connectedServer[key] = old[key]
 
     await attachConnectedServerStatusAsync(server, toTest)
+    flowConfigModel.carryRemoteIdentity(connectedServers, previous.get('query_result', {}).get('connectedServers'))
     savePartialInfo(server, 'connectedServers', connectedServers)
     if 'udpate_server_connection_list' in callbacks:
         callbacks['udpate_server_connection_list'](server, connectedServers)
@@ -496,9 +518,13 @@ def saveInfo(server, fullQuery: dict) -> bool:
     return redisModel.saveServerInfo(server.uuid, fullQuery)
 
 def savePartialInfo(server, key: str, partialQuery: dict) -> bool:
+    return savePartialInfos(server, {key: partialQuery})
+
+def savePartialInfos(server, sections: dict) -> bool:
+    """Replace some sections of the server's snapshot"""
     fullQuery = redisModel.getServerInfo(server.uuid)
     if fullQuery is not None:
-        fullQuery['query_result'][key] = partialQuery
+        fullQuery['query_result'].update(sections)
         return redisModel.saveServerInfo(server.uuid, fullQuery)
     return False
 
@@ -532,6 +558,11 @@ async def getConnectedServerStatusAsync(server, connectedServer):
         connectedServer['connectionUser'] = parseMISPUserConnectionOutput({})
     return connectedServer
 
+def yesNo(value) -> Union[bool, None]:
+    """`Yes` / `No` of MISP's remote user answer; None for anything else ("Unknown, outdated instance", missing)"""
+    return {'Yes': True, 'No': False}.get(value)
+
+
 def parseMISPUserConnectionOutput(userConnection):
     parsed = {
         'email': "",
@@ -544,6 +575,13 @@ def parseMISPUserConnectionOutput(userConnection):
     parsed['role_name'] = userConnection.get('Role name', "")
     parsed['sync_flag'] = True if userConnection.get('Sync flag', False) == 'Yes' else False
     parsed['message'] = userConnection.get('message', "")
+    # The data flow needs them: a pull keeps the distribution of an internal link's events only when the remote user
+    # may sync internally. None when MISP does not say (older versions)
+    parsed['org_name'] = userConnection.get('Organisation name', "")
+    orgUuid = userConnection.get('Organisation UUID')
+    parsed['org_uuid'] = orgUuid.strip().lower() if isinstance(orgUuid, str) and orgUuid.strip() else None
+    parsed['sync_internal'] = yesNo(userConnection.get('Sync Internal flag'))
+    parsed['sync_authoritative'] = yesNo(userConnection.get('Sync Authoritative flag'))
     if parsed['role_name'] == "admin":
         parsed['role_color'] = "danger"
     elif parsed['role_name'] == "User":

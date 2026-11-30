@@ -560,6 +560,8 @@ def test_full_refresh_collects_registrations(monkeypatch):
         "/users/registrations": MISP_REGISTRATIONS[:2],
         "/users/statistics": {"stats": {}},
     }
+    from test_flow_config import EMPTY_FLOW_ANSWERS
+    answers = {**EMPTY_FLOW_ANSWERS, **answers}
 
     async def fakeFetcher(server, urls, timeout=300):
         return [copy.deepcopy(answers[url]) for url in urls]
