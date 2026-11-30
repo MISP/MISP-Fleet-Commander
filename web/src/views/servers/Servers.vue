@@ -202,6 +202,7 @@
             :fields="table.fields"
             :filter="tableFilter"
             :filter-function="filterServer"
+            :sort-compare="pinnedSortCompare"
             :no-provider-paging="true"
             :no-provider-sorting="true"
             :no-provider-filtering="true"
@@ -239,6 +240,15 @@
 
             <template v-slot:cell(name)="row">
                 <div class="d-flex flex-nowrap align-items-center justify-content-left">
+                    <button
+                        type="button"
+                        :class="['pin-toggle', { 'is-pinned': row.item.pinned }]"
+                        :aria-pressed="row.item.pinned ? 'true' : 'false'"
+                        :aria-label="row.item.pinned ? `Unpin ${row.item.name}` : `Pin ${row.item.name} to the top`"
+                        :title="row.item.pinned ? 'Pinned to the top. Click to unpin' : 'Pin to the top'"
+                        :disabled="pinPending[row.item.id] === true"
+                        @click.stop="togglePin(row.item.id)"
+                    ><i class="fas fa-thumbtack" aria-hidden="true"></i></button>
                     <b-img v-if="instancePictures[row.item.id]" :src="instancePictures[row.item.id]" class="instance-picture mr-1"></b-img>
                     <span>{{ row.value }}</span>
                 </div>
@@ -310,6 +320,7 @@
                                 </template>
                                 <contextualMenu
                                     :menu="genContextualMenuRow(row.item.id)"
+                                    @toggle-pin="togglePin($event.server_id)"
                                     @handle-wsrefresh-info="handleRefreshInfoWS"
                                     @view-connections="viewConnections"
                                     @view-in-network="viewInNetwork"
@@ -472,6 +483,7 @@ import { EMPTY_DIGEST } from "@/store/modules/health"
 import JobList from "@/components/jobs/JobList.vue"
 import BaselineTab from "@/components/baselines/BaselineTab.vue"
 import FleetUsageTab from "@/components/usage/FleetUsageTab.vue"
+import { pinnedFirst, pinnedSortCompare } from "@/helpers/pinnedServers"
 
 // Instance pictures by server ID (a data URI, or "" for none), asked for once per session and shared by every
 // fleet page. Each one is a request that may reach the MISP server: a few at a time, so that they never hold up
@@ -651,6 +663,8 @@ export default {
                 ],
             },
             pluginFields: [],
+            // Servers whose pin is being saved, by ID
+            pinPending: {},
             tableItems: [],
             selectedServers: [],
             selectedServerIDs: [],
@@ -690,8 +704,9 @@ export default {
             indexPlugins: "plugins/indexPlugins",
             quickActionPlugins: "plugins/quickActionPlugins",
         }),
+        // Pinned servers first: the order the table keeps until a column is sorted (and then within each group)
         getIndex() {
-            return (this.getServerList || []).map(server => ({ ...server }))
+            return pinnedFirst(this.getServerList || []).map(server => ({ ...server }))
         },
         instancePictures() {
             return instancePictures
@@ -804,8 +819,36 @@ export default {
         onSorted() {
             this.table.currentPage = 1
         },
+        pinnedSortCompare,
+        togglePin(server_id) {
+            const server = this.servers[server_id]
+            if (server === undefined || this.pinPending[server_id]) {
+                return
+            }
+            const pinned = !server.pinned
+            this.$set(this.pinPending, server_id, true)
+            this.$store.dispatch("servers/setPinned", { server_id, pinned })
+                .catch((error) => {
+                    this.$bvToast.toast(String(error), {
+                        title: pinned ? `Could not pin ${server.name}` : `Could not unpin ${server.name}`,
+                        variant: "danger",
+                    })
+                })
+                .finally(() => {
+                    this.$delete(this.pinPending, server_id)
+                })
+        },
         genContextualMenuRow(server_id) {
+            const pinned = Boolean(this.servers[server_id] && this.servers[server_id].pinned)
             const contextualMenu = [
+                {
+                    variant: "",
+                    text: pinned ? "Unpin" : "Pin to top",
+                    title: pinned ? "Let this server follow the table's order" : "Keep this server at the top of the table",
+                    icon: "thumbtack",
+                    eventName: "toggle-pin",
+                    callbackData: {server_id: server_id}
+                },
                 {
                     variant: "",
                     text: "Refresh",
@@ -890,6 +933,9 @@ export default {
             let classes = ["no-outline"]
             if ((type == "row" || type == "row-details") && item && item._showDetails) {
                 classes.push("table-primary-background")
+            }
+            if ((type == "row" || type == "row-details") && item && item.pinned) {
+                classes.push("server-row-pinned")
             }
             return classes
         },
@@ -1194,6 +1240,12 @@ export default {
 .table-primary-background {
     background-color: #b8daff;
 }
+
+/* A line between the pinned servers and the others (past the hidden row a striped table adds after open details) */
+#server-table tr.server-row-pinned + tr:not(.server-row-pinned) > td,
+#server-table tr.server-row-pinned + tr.d-none + tr:not(.server-row-pinned) > td {
+    border-top: 2px solid var(--var-color-backgroundsteel);
+}
 </style>
 
 <style scoped>
@@ -1203,6 +1255,73 @@ export default {
     max-width: 96px;
     object-fit: contain;
     flex-shrink: 0;
+}
+
+/* The pin before a server's name: always shown on pinned servers, on the others while their row is hovered or the
+   pin has the keyboard focus. Its room is kept either way, so names stay aligned */
+.pin-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 1.5rem;
+    height: 1.5rem;
+    margin: 0 0.2rem 0 -0.3rem;
+    padding: 0;
+    border: 0;
+    border-radius: 0.25rem;
+    background: transparent;
+    color: #8a929e;
+    font-size: 0.8rem;
+    line-height: 1;
+    opacity: 0;
+    cursor: pointer;
+    transition: opacity 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+
+/* Tilted while loose, upright once pinned */
+.pin-toggle > i {
+    transform: rotate(45deg);
+    transition: transform 0.15s ease;
+}
+
+tr:hover .pin-toggle,
+.pin-toggle:focus-visible {
+    opacity: 1;
+}
+
+.pin-toggle:hover {
+    color: var(--var-color-yankeesblue);
+    background-color: rgba(41, 120, 160, 0.12);
+}
+
+.pin-toggle:focus {
+    outline: none;
+}
+
+.pin-toggle:focus-visible {
+    outline: 2px solid var(--var-color-lapislazuli);
+    outline-offset: 1px;
+}
+
+.pin-toggle.is-pinned {
+    opacity: 1;
+    color: var(--var-color-lapislazuli);
+}
+
+.pin-toggle.is-pinned > i {
+    transform: none;
+}
+
+.pin-toggle:disabled {
+    cursor: progress;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pin-toggle,
+    .pin-toggle > i {
+        transition: none;
+    }
 }
 
 .fleet-tabs {
