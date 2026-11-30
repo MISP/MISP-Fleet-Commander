@@ -540,7 +540,7 @@ export default {
                 onlyIssues: false,
                 totalRows: 0,
                 currentPage: 1,
-                perPage: 30,
+                perPage: 50,
                 optionsPerPage: [{ text: 30, value: 30 }, { text: 50, value: 50 }, { text: 100, value: 100 }],
                 fields: [
                     {
