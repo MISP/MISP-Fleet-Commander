@@ -25,8 +25,8 @@ import application.models.mispOps as mispOps
 import application.models.organisations as organisationModel
 import application.models.sharingGroups as sharingGroupModel
 
-# Both lists: sync ignores whether a group is active. The index is paginated (60 by default) even for API clients
-SHARING_GROUP_URLS = ('/sharing_groups/index/limit:9999', '/sharing_groups/index/true/limit:9999')
+# Both lists: sync ignores whether a group is active
+SHARING_GROUP_URLS = (mispOps.SHARING_GROUP_INDEX[0], mispOps.SHARING_GROUP_PASSIVE_INDEX)
 ORG_BLOCKLIST_URL = '/org_blocklists/index'
 EVENT_BLOCK_RULE_URL = '/servers/eventBlockRule'
 ROLES_URL = '/roles/index'
