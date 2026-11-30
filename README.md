@@ -134,6 +134,8 @@ pip install --no-deps vendor/mispql
 python -m pytest
 ```
 
+The Strategic View's data-flow predictions can also be checked against real MISP instances: `backend/tests/live/` wires three MISPs of its own (a Docker Compose lab), publishes events and compares where they land with what the engine predicted. It is opt-in and not part of the suite above; see `backend/tests/live/README.md`.
+
 The web UI's helpers and store modules have unit tests (Vitest, in `web/tests/unit/`), and the UI is linted:
 
 ```bash

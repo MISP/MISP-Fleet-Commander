@@ -1,0 +1,203 @@
+# The live harness's lab: three MISP instances that only know each other (see ../README.md).
+# Lean: no misp-modules, no mail, one MariaDB holding three databases, one valkey per instance (MISP's Redis
+# database numbers are not configurable per instance, so they cannot share one).
+# The instances reach each other, and the host reaches them, at the same URL: https://<LAB_PREFIX>.11:8443 (A), .12 (B),
+# .13 (C) (fixed addresses on the lab's bridge; a Linux host reaches a bridge's containers directly).
+# Start it with ./up.sh: it makes the self-signed certificate on first use, then boots the instances one after the
+# other (a cold boot takes several minutes and much memory each).
+name: mfc-lab
+
+x-core-env: &core-env
+  ENABLE_REDIS_EMPTY_PASSWORD: "true"
+  DISABLE_IPV6: "true"
+  AUTOCONF_GPG: "false"
+  DISABLE_CA_REFRESH: "true"
+  ENABLE_BACKGROUND_UPDATES: "true"
+  MYSQL_HOST: db
+  MYSQL_USER: misp
+  MYSQL_PASSWORD: lab-db-pass
+  REDIS_PORT: "6379"
+  SMTP_FQDN: localhost
+  NUM_WORKERS_DEFAULT: "1"
+  NUM_WORKERS_PRIO: "1"
+  NUM_WORKERS_EMAIL: "1"
+  NUM_WORKERS_UPDATE: "1"
+  NUM_WORKERS_CACHE: "1"
+  PHP_FCGI_CHILDREN: "3"
+  PHP_FCGI_START_SERVERS: "1"
+  PHP_FCGI_SPARE_SERVERS: "1"
+  PHP_MEMORY_LIMIT: 1024M
+  # The harness runs every pull itself: no scheduled pull, push or feed fetch may interfere
+  CRON_PULLALL: "86400"
+  CRON_PUSHALL: "86400"
+  FETCH_FEED_INTERVAL: "86400"
+  CACHE_FEED_INTERVAL: "86400"
+  ADMIN_PASSWORD: LabAdmin-Pass-1
+  SALT: lab-salt-lab-salt-lab-salt-lab-salt
+  ENCRYPTION_KEY: lab-encryption-key-lab-encryption-key-0123456789
+
+x-core: &core
+  restart: "no"
+  cap_add: [AUDIT_WRITE]
+  networks: [lab]
+  healthcheck:
+    # php-fpm listens only once the configuration (schema, key, workers) is done
+    test: bash -c 'echo > /dev/tcp/127.0.0.1/9002' || exit 1
+    interval: 5s
+    timeout: 2s
+    retries: 400
+    start_period: 60s
+    start_interval: 5s
+
+x-nginx: &nginx
+  restart: "no"
+  read_only: true
+  user: nginx
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  tmpfs:
+    - /etc/nginx/conf.d:mode=0755,uid=101,gid=101
+    - /var/cache/nginx:mode=0755,uid=101,gid=101
+    - /tmp:mode=1777
+  volumes:
+    - "${LAB_SSL_DIR:-./ssl}:/etc/nginx/certs:ro"
+
+x-valkey: &valkey
+  image: valkey/valkey:7.2
+  restart: "no"
+  command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+  networks: [lab]
+  healthcheck:
+    test: ["CMD-SHELL", "valkey-cli ping | grep -q PONG"]
+    interval: 3s
+    timeout: 1s
+    retries: 10
+
+services:
+  db:
+    image: mariadb:10.11
+    restart: "no"
+    environment:
+      MYSQL_ROOT_PASSWORD: lab-root-pass
+    command: >-
+      --innodb-buffer-pool-size=192M --innodb-log-file-size=64M --innodb-flush-log-at-trx-commit=2
+      --innodb-doublewrite=0 --max-connections=120 --skip-name-resolve
+    volumes:
+      - db_data:/var/lib/mysql
+      - ./init-db.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
+    networks: [lab]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+
+  redis-a: { <<: *valkey }
+  redis-b: { <<: *valkey }
+  redis-c: { <<: *valkey }
+
+  core-a:
+    <<: *core
+    image: ghcr.io/misp/misp-docker/misp-core:${LAB_A_TAG:-v2.5.52}
+    depends_on:
+      db: { condition: service_healthy }
+      redis-a: { condition: service_healthy }
+    environment:
+      <<: *core-env
+      BASE_URL: https://${LAB_PREFIX:-192.168.250}.11:8443
+      MYSQL_DATABASE: misp_a
+      REDIS_HOST: redis-a
+      ADMIN_EMAIL: admin@lab-a.test
+      ADMIN_ORG: LAB-A
+      ADMIN_ORG_UUID: a0000000-0000-4000-8000-00000000000a
+      ADMIN_KEY: ${LAB_A_KEY:-LabAdminKeyAaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+      UUID: a1111111-1111-4111-8111-11111111111a
+      FASTCGI_LISTEN_STATUS: core-a:9003
+  nginx-a:
+    <<: *nginx
+    image: ghcr.io/misp/misp-docker/misp-nginx:${LAB_A_TAG:-v2.5.52}
+    depends_on:
+      core-a: { condition: service_healthy }
+    networks:
+      lab: { ipv4_address: "${LAB_PREFIX:-192.168.250}.11" }
+    environment:
+      BASE_URL: https://${LAB_PREFIX:-192.168.250}.11:8443
+      DISABLE_IPV6: "true"
+      NGINX_INTERNAL_HTTPS_PORT: "8443"
+      FASTCGI_LISTEN: core-a:9002
+      FASTCGI_LISTEN_STATUS: core-a:9003
+
+  core-b:
+    <<: *core
+    image: ghcr.io/misp/misp-docker/misp-core:${LAB_B_TAG:-v2.5.52}
+    depends_on:
+      db: { condition: service_healthy }
+      redis-b: { condition: service_healthy }
+      core-a: { condition: service_healthy }     # One cold boot at a time
+    environment:
+      <<: *core-env
+      BASE_URL: https://${LAB_PREFIX:-192.168.250}.12:8443
+      MYSQL_DATABASE: misp_b
+      REDIS_HOST: redis-b
+      ADMIN_EMAIL: admin@lab-b.test
+      ADMIN_ORG: LAB-B
+      ADMIN_ORG_UUID: b0000000-0000-4000-8000-00000000000b
+      ADMIN_KEY: ${LAB_B_KEY:-LabAdminKeyBbbbbbbbbbbbbbbbbbbbbbbbbbbbb}
+      UUID: b1111111-1111-4111-8111-11111111111b
+      FASTCGI_LISTEN_STATUS: core-b:9003
+  nginx-b:
+    <<: *nginx
+    image: ghcr.io/misp/misp-docker/misp-nginx:${LAB_B_TAG:-v2.5.52}
+    depends_on:
+      core-b: { condition: service_healthy }
+    networks:
+      lab: { ipv4_address: "${LAB_PREFIX:-192.168.250}.12" }
+    environment:
+      BASE_URL: https://${LAB_PREFIX:-192.168.250}.12:8443
+      DISABLE_IPV6: "true"
+      NGINX_INTERNAL_HTTPS_PORT: "8443"
+      FASTCGI_LISTEN: core-b:9002
+      FASTCGI_LISTEN_STATUS: core-b:9003
+
+  core-c:
+    <<: *core
+    image: ghcr.io/misp/misp-docker/misp-core:${LAB_C_TAG:-v2.5.52}
+    depends_on:
+      db: { condition: service_healthy }
+      redis-c: { condition: service_healthy }
+      core-b: { condition: service_healthy }
+    environment:
+      <<: *core-env
+      BASE_URL: https://${LAB_PREFIX:-192.168.250}.13:8443
+      MYSQL_DATABASE: misp_c
+      REDIS_HOST: redis-c
+      ADMIN_EMAIL: admin@lab-c.test
+      ADMIN_ORG: LAB-C
+      ADMIN_ORG_UUID: c0000000-0000-4000-8000-00000000000c
+      ADMIN_KEY: ${LAB_C_KEY:-LabAdminKeyCcccccccccccccccccccccccccccc}
+      UUID: c1111111-1111-4111-8111-11111111111c
+      FASTCGI_LISTEN_STATUS: core-c:9003
+  nginx-c:
+    <<: *nginx
+    image: ghcr.io/misp/misp-docker/misp-nginx:${LAB_C_TAG:-v2.5.52}
+    depends_on:
+      core-c: { condition: service_healthy }
+    networks:
+      lab: { ipv4_address: "${LAB_PREFIX:-192.168.250}.13" }
+    environment:
+      BASE_URL: https://${LAB_PREFIX:-192.168.250}.13:8443
+      DISABLE_IPV6: "true"
+      NGINX_INTERNAL_HTTPS_PORT: "8443"
+      FASTCGI_LISTEN: core-c:9002
+      FASTCGI_LISTEN_STATUS: core-c:9003
+
+networks:
+  lab:
+    name: mfc-lab-net
+    ipam:
+      config:
+        - subnet: ${LAB_PREFIX:-192.168.250}.0/24
+
+volumes:
+  db_data:

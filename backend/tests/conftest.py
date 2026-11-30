@@ -8,6 +8,10 @@ import pytest
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
+# The live validation harness runs against MISP instances of its own (see live/README.md): collected only when
+# `MFC_LIVE_LAB` names its lab
+collect_ignore = [] if os.environ.get("MFC_LIVE_LAB") else ["live"]
+
 
 @pytest.fixture(scope="session")
 def app(tmp_path_factory):

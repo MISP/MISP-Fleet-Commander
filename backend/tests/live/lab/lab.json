@@ -1,0 +1,11 @@
+{
+  "comment": "The lab the live harness runs against: docker-compose.yml next to this file. Each instance: the URL MFC and the other instances reach it at, its site admin's API key, and its own organisation (the harness refuses an instance whose host organisation differs).",
+  "instances": {
+    "a": {"url": "https://192.168.250.11:8443", "key": "LabAdminKeyAaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "org": {"name": "LAB-A", "uuid": "a0000000-0000-4000-8000-00000000000a"}},
+    "b": {"url": "https://192.168.250.12:8443", "key": "LabAdminKeyBbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "org": {"name": "LAB-B", "uuid": "b0000000-0000-4000-8000-00000000000b"}},
+    "c": {"url": "https://192.168.250.13:8443", "key": "LabAdminKeyCcccccccccccccccccccccccccccc", "org": {"name": "LAB-C", "uuid": "c0000000-0000-4000-8000-00000000000c"}}
+  },
+  "extra_orgs": {
+    "x": {"name": "LAB-X", "uuid": "e0000000-0000-4000-8000-00000000000e"}
+  }
+}
