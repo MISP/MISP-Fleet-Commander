@@ -110,6 +110,41 @@ def test_a_new_sharing_group_needs_a_sync_user_allowed_to_create_it(app):
     assert copiesOf(flow(unknownUser, 1, 4, sharingGroup=SG), 2) == [(0, True), (4, True)]
 
 
+def pushChain(sharing, firstLinks=()):
+    """1 pushes to 2, 2 pushes to 3, each through a sync user of its own organisation; only 1 has the group"""
+    return build(server(1, links=[to(1, 2, push=True), *firstLinks], groups=[sharing]),
+                 server(2, hostOrg=org(2), links=[to(2, 3, push=True)], users=[syncUser(10, 'sync@2.test', org(1))]),
+                 server(3, hostOrg=org(3), users=[syncUser(11, 'sync@3.test', org(2))]))
+
+
+def test_a_sharing_group_travels_with_its_event_and_is_captured_on_arrival(app):
+    """Only the source has the group: the next servers hold the copy they captured (R7), so later hops are as sure
+    as the first one"""
+    everyone = flow(pushChain(group(SG, 'Partners', [org(1), org(2), org(3)], roaming=True)), 1, 4, sharingGroup=SG)
+    assert everyone.status('server:3') == 'reached' and copiesOf(everyone, 3) == [(4, True)]
+    twoOnly = flow(pushChain(group(SG, 'Partners', [org(1), org(2)], roaming=True)), 1, 4, sharingGroup=SG)
+    assert twoOnly.status('server:3') == 'unreached' and codes(twoOnly, 'push:2:3') == ['sg_org']
+
+
+def test_a_captured_sharing_group_lists_the_servers_the_receiver_knows_by_url(app):
+    """The sender's entries travel as URLs: the receiver keeps those it has a link to, and its own URL becomes its
+    "this instance" entry"""
+    def pushing(servers):
+        return pushChain(group(SG, 'Partners', [org(1), org(2), org(3)], servers=servers), firstLinks=[to(1, 3)])
+    onlyTwo = flow(pushing([(2, False)]), 1, 4, sharingGroup=SG)
+    assert onlyTwo.status('server:2') == 'reached' and codes(onlyTwo, 'push:2:3') == ['sg_server']
+    alsoThree = flow(pushing([(2, False), (3, False)]), 1, 4, sharingGroup=SG)
+    assert alsoThree.status('server:3') == 'reached' and copiesOf(alsoThree, 3) == [(4, True)]
+
+
+def test_a_pulled_sharing_group_is_captured_for_the_next_puller(app):
+    sharing = group(SG, 'Partners', [org(1), org(2), org(3)])
+    g = build(server(1, groups=[sharing]), server(2, hostOrg=org(2), links=[to(2, 1, pull=True)]),
+              server(3, hostOrg=org(3), links=[to(3, 2, pull=True)]))
+    result = flow(g, 1, 4, sharingGroup=SG)
+    assert result.status('server:3') == 'reached' and copiesOf(result, 3) == [(4, True)]
+
+
 def test_unpublish_event_stops_the_forwarding(app):
     g = build(server(1, links=[to(1, 2, push=True, unpublish=True)]),
               server(2, hostOrg=org(2), links=[to(2, 3, push=True)]),

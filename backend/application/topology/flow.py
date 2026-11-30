@@ -19,6 +19,7 @@ import itertools
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
+from application.models.flowConfig import normaliseUrl
 from application.topology.graph import EXTERNAL, SERVER_KINDS, Graph, Link, Mechanism, Node, Org, Rules, \
     SharingGroup, SyncUser, tagKey
 
@@ -43,10 +44,12 @@ class Copy(NamedTuple):
     published: bool
     owner: Optional[str]      # UUID of the organisation owning this copy (`Event.org_id`)
     certain: bool
+    # The sharing group's definition on the server holding this copy: its own, or the one it captured on arrival
+    group: Optional[SharingGroup] = None
 
     def dominates(self, other: 'Copy') -> bool:
         """Everything `other` can still reach, this copy reaches too"""
-        return self.owner == other.owner and self.sharingGroup == other.sharingGroup \
+        return self.owner == other.owner and self.sharingGroup == other.sharingGroup and self.group == other.group \
             and (self.published or not other.published) and self.distribution >= other.distribution \
             and (self.certain or not other.certain)
 
@@ -205,15 +208,52 @@ def pullRules(check: Check, graph: Graph, link: Link, query: EventQuery, who: st
         check.note('type_filters', f'{link.name or "The link"} leaves out some attribute or object types')
 
 
-def groupOf(check: Check, node: Node, uuid: Optional[str]) -> Optional[SharingGroup]:
+def groupFor(check: Check, node: Node, copy: Copy) -> Optional[SharingGroup]:
+    """The sharing group of the copy as `node` holds it: its own definition, else the one the copy brought along
+    (MISP captures it on arrival)"""
     groups = node.config.sharingGroups if node.config is not None else None
+    if groups is not None and copy.sharingGroup in groups:
+        return groups[copy.sharingGroup]
+    if copy.group is not None:
+        return copy.group
     if groups is None:
         check.maybe('unreadable', f'The sharing groups of {node.label} could not be read')
         return None
-    group = groups.get(uuid)
-    if group is None:
-        check.maybe('sg_missing', f'{node.label} does not list the sharing group')
-    return group
+    check.maybe('sg_missing', f'{node.label} does not list the sharing group')
+    return None
+
+
+def announcedUrl(node: Node) -> str:
+    """The URL a server gives for itself in the sharing groups it sends"""
+    config = node.config
+    if config is not None and (config.externalBaseUrl or config.baseUrl):
+        return config.externalBaseUrl or config.baseUrl
+    return normaliseUrl(node.url)
+
+
+def captured(group: SharingGroup, sender: Node, target: Node) -> SharingGroup:
+    """`target`'s copy of a sharing group `sender` sends along with an event (R7): the same organisations and roaming;
+    the server list matched by URL. `sender`'s own entry carries its URL; the URL of `target` becomes its own ("this
+    instance") entry; a URL `target` has no link to is dropped"""
+    if target.config is None:
+        return group
+    own = {url for url in (target.config.baseUrl, target.config.externalBaseUrl, normaliseUrl(target.url)) if url}
+    byUrl = {}
+    for link in target.config.links:
+        byUrl.setdefault(normaliseUrl(link.url), link.id)
+    rows = [(announcedUrl(sender), group.localAllOrgs)] if group.local else []
+    for linkId, allOrgs in group.servers.items():
+        link = sender.config.linksById.get(linkId) if sender.config is not None else None
+        if link is not None:
+            rows.append((normaliseUrl(link.url), allOrgs))
+    servers, local, localAllOrgs = {}, False, False
+    for url, allOrgs in rows:
+        if url in own:
+            local, localAllOrgs = True, localAllOrgs or allOrgs
+        elif url in byUrl:
+            servers[byUrl[url]] = servers.get(byUrl[url], False) or allOrgs
+    return SharingGroup(uuid=group.uuid, name=group.name, roaming=group.roaming, members=set(group.members),
+                        servers=servers, localAllOrgs=localAllOrgs, creator=group.creator, local=local)
 
 
 def visibility(check: Check, graph: Graph, source: Node, copy: Copy, userOrg: Org, siteAdmin: bool,
@@ -231,7 +271,7 @@ def visibility(check: Check, graph: Graph, source: Node, copy: Copy, userOrg: Or
     if distribution == 4:
         if source.config is None:
             return  # Already uncertain: not managed here
-        group = groupOf(check, source, copy.sharingGroup)
+        group = groupFor(check, source, copy)
         if group is None:
             return
         authorised = group.authorises(userOrg)
@@ -248,10 +288,10 @@ def visibility(check: Check, graph: Graph, source: Node, copy: Copy, userOrg: Or
 
 
 def receive(check: Check, graph: Graph, target: Node, copies: List[Copy], query: EventQuery, via: str,
-            userOrg: Org = Org(None), user: Optional[SyncUser] = None,
-            sentGroup: Optional[SharingGroup] = None) -> List[Copy]:
+            userOrg: Org = Org(None), user: Optional[SyncUser] = None, sender: Optional[Node] = None) -> List[Copy]:
     """What `target` stores (R1–R3, R6, R7). `via` is `push` (stored by the sync user `user`, of `userOrg`) or `pull`
-    (stored by the admin running the pull)"""
+    (stored by the admin running the pull). A copy in a sharing group arrives with the definition `sender` holds; the
+    stored copy holds `target`'s own, or the one it captures"""
     config = target.config
     if config is None:
         if target.kind == EXTERNAL:
@@ -271,12 +311,21 @@ def receive(check: Check, graph: Graph, target: Node, copies: List[Copy], query:
 
     variants = []
     for copy in copies:
+        sentGroup = copy.group
+        if copy.distribution == 4 and via == 'pull':
+            # The admin running the pull captures any sharing group
+            groups = config.sharingGroups or {}
+            if copy.sharingGroup in groups:
+                copy = copy._replace(group=groups[copy.sharingGroup])
+            elif sentGroup is not None and sender is not None:
+                copy = copy._replace(group=captured(sentGroup, sender, target))
         if copy.distribution == 4 and via == 'push':
             groups = config.sharingGroups
             if groups is None:
                 check.maybe('unreadable', f'The sharing groups of {target.label} could not be read')
             elif copy.sharingGroup in groups:
                 group = groups[copy.sharingGroup]
+                copy = copy._replace(group=group)
                 authorised = group.authorises(userOrg)
                 if authorised is None:
                     check.maybe('remote_user_unknown',
@@ -291,13 +340,16 @@ def receive(check: Check, graph: Graph, target: Node, copies: List[Copy], query:
                 if mayCreate is False or member is False:
                     check.note('sg_not_captured', f'{target.label} cannot create "{name}" for its sync user: the '
                                                   f'event is stored as "{DISTRIBUTIONS[0]}"')
-                    copy = copy._replace(distribution=0, sharingGroup=None)
-                elif mayCreate is None or member is None:
-                    check.note('sg_capture_unknown', f'{target.label} does not have "{name}" yet: it is created if the '
-                                                     f'sync user may, else the event is stored as '
-                                                     f'"{DISTRIBUTIONS[0]}"')
-                    variants.append(copy._replace(distribution=0, sharingGroup=None))
-                    copy = copy._replace(certain=False)
+                    copy = copy._replace(distribution=0, sharingGroup=None, group=None)
+                else:
+                    if sentGroup is not None and sender is not None:
+                        copy = copy._replace(group=captured(sentGroup, sender, target))
+                    if mayCreate is None or member is None:
+                        check.note('sg_capture_unknown', f'{target.label} does not have "{name}" yet: it is created if '
+                                                         f'the sync user may, else the event is stored as '
+                                                         f'"{DISTRIBUTIONS[0]}"')
+                        variants.append(copy._replace(distribution=0, sharingGroup=None, group=None))
+                        copy = copy._replace(certain=False)
         variants.append(copy)
     if via == 'push' and user is not None and user.permission('perm_publish') is False:
         check.note('not_published', f'The sync user on {target.label} may not publish: the event is stored '
@@ -338,7 +390,7 @@ def pushHop(graph: Graph, mechanism: Mechanism, copy: Copy, query: EventQuery) -
     pushRules(check, graph, link.pushRules, query, f'{name} pushes')
     group = None
     if distribution == 4:
-        group = groupOf(check, source, copy.sharingGroup)
+        group = groupFor(check, source, copy)
         if group is not None:
             if not (group.roaming or link.internal or link.id in group.servers):
                 check.stop('sg_server', f'{name} is not in the server list of "{group.name}"')
@@ -362,8 +414,9 @@ def pushHop(graph: Graph, mechanism: Mechanism, copy: Copy, query: EventQuery) -
     user = localUser(target, link.remoteUser.email)
     if user is not None and user.org.uuid:
         userOrg = user.org
-    arriving = Copy(distribution, copy.sharingGroup if distribution == 4 else None, published, userOrg.uuid, True)
-    return finish(check, receive(check, graph, target, [arriving], query, 'push', userOrg, user, group))
+    arriving = Copy(distribution, copy.sharingGroup if distribution == 4 else None, published, userOrg.uuid, True,
+                    group if distribution == 4 else None)
+    return finish(check, receive(check, graph, target, [arriving], query, 'push', userOrg, user, source))
 
 
 def remoteFilter(check: Check, graph: Graph, source: Node, email: str, query: EventQuery, puller: str) -> None:
@@ -428,9 +481,11 @@ def pullHop(graph: Graph, mechanism: Mechanism, copy: Copy, query: EventQuery) -
     pullRules(check, graph, link, query, f'{target.label} pulls through "{name}"')
     if check.stops:
         return finish(check, [])
-    arriving = [Copy(c.distribution, c.sharingGroup, True, link.org.uuid, c.certain)
+    sent = groupFor(Check(), source, copy) if copy.distribution == 4 else None
+    arriving = [Copy(c.distribution, c.sharingGroup, True, link.org.uuid, c.certain,
+                     sent if c.distribution == 4 else None)
                 for c in downgradedOnPull(check, target, link, copy._replace(certain=True))]
-    return finish(check, receive(check, graph, target, arriving, query, 'pull'))
+    return finish(check, receive(check, graph, target, arriving, query, 'pull', sender=source))
 
 
 def syncUserHop(graph: Graph, mechanism: Mechanism, copy: Copy, query: EventQuery) -> Outcome:
@@ -451,8 +506,9 @@ def syncUserHop(graph: Graph, mechanism: Mechanism, copy: Copy, query: EventQuer
             return finish(check, [])
         if distribution == 2:
             distribution = 1
-        arriving = Copy(distribution, copy.sharingGroup if distribution == 4 else None, True, user.org.uuid, True)
-        return finish(check, receive(check, graph, target, [arriving], query, 'push', user.org, user, None))
+        arriving = Copy(distribution, copy.sharingGroup if distribution == 4 else None, True, user.org.uuid, True,
+                        copy.group if distribution == 4 else None)
+        return finish(check, receive(check, graph, target, [arriving], query, 'push', user.org, user, source))
     visibility(check, graph, source, copy, user.org, False, peer.label)
     remoteFilter(check, graph, source, user.email, query, peer.label)
     if check.stops:
@@ -460,8 +516,9 @@ def syncUserHop(graph: Graph, mechanism: Mechanism, copy: Copy, query: EventQuer
     if distribution in (1, 2):
         distribution -= 1
         check.note('downgraded', f'Stored as "{DISTRIBUTIONS[distribution]}" (unless the peer\'s link is internal)')
-    arriving = Copy(distribution, copy.sharingGroup if distribution == 4 else None, True, None, True)
-    return finish(check, receive(check, graph, target, [arriving], query, 'pull'))
+    arriving = Copy(distribution, copy.sharingGroup if distribution == 4 else None, True, None, True,
+                    copy.group if distribution == 4 else None)
+    return finish(check, receive(check, graph, target, [arriving], query, 'pull', sender=source))
 
 
 HOPS = {'push': pushHop, 'pull': pullHop, 'sync_user': syncUserHop}
@@ -489,7 +546,7 @@ def hop(graph: Graph, mechanism: Mechanism, copy: Copy, query: EventQuery, memo:
     for some hops, the creator: `memo` keeps it for the other runs of a batch"""
     if memo is None:
         return HOPS[mechanism.kind](graph, mechanism, copy, query)
-    key = (mechanism.id, copy.distribution, copy.sharingGroup, copy.published, copy.owner, query.health,
+    key = (mechanism.id, copy.distribution, copy.sharingGroup, copy.group, copy.published, copy.owner, query.health,
            query.tagKeys, query.org.uuid if orgSensitive(graph, mechanism) else None)
     outcome = memo.get(key)
     if outcome is None:
@@ -657,8 +714,9 @@ def run(graph: Graph, query: EventQuery, targets: Optional[Set[str]] = None, mem
     certain. `memo` shares hop outcomes between the runs of a batch (see `hop`)"""
     source = validate(graph, query)
     result = FlowResult(graph, query)
+    groups = (source.config.sharingGroups or {}) if source.config is not None else {}
     start = Copy(query.distribution, query.sharingGroup if query.distribution == 4 else None, True, query.org.uuid,
-                 True)
+                 True, groups.get(query.sharingGroup) if query.distribution == 4 else None)
     result.nodes[source.key] = NodeReach(copies=[start], costs={start: (0, 0)}, settled=0, landed={start},
                                          best=(0, 0), bestCertain=(0, 0))
     counter = itertools.count()

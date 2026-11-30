@@ -252,6 +252,18 @@ class SharingGroup:
     servers: Dict[str, bool]     # Link ID → all_orgs
     localAllOrgs: bool           # A "this instance" entry with all organisations
     creator: Optional[Org]
+    local: bool = False          # A "this instance" entry (with or without all organisations)
+
+    def identity(self) -> tuple:
+        return (self.uuid, self.roaming, frozenset(self.members), frozenset(self.servers.items()), self.localAllOrgs,
+                self.local)
+
+    # An event copy carries the definition it travels with: copies compare and hash by it
+    def __eq__(self, other) -> bool:
+        return isinstance(other, SharingGroup) and self.identity() == other.identity()
+
+    def __hash__(self) -> int:
+        return hash(self.identity())
 
     def authorises(self, org: Org) -> Optional[bool]:
         """Whether a user of `org` on this server sees the group's events; None when the org is unknown"""
@@ -280,6 +292,9 @@ class SyncUser:
 class ServerConfig:
     hostOrgId: Optional[int] = None
     hostOrg: Optional[Org] = None
+    # The instance's own URLs (normalised): `baseurl`, and `external_baseurl` when set (what it announces itself as)
+    baseUrl: Optional[str] = None
+    externalBaseUrl: Optional[str] = None
     sharingGroups: Optional[Dict[str, SharingGroup]] = None   # None: could not be read
     orgBlocklist: Optional[Set[str]] = None
     orgBlocklistEnabled: bool = True
@@ -325,6 +340,10 @@ def parseConfig(queryResult: dict, latestRelease: Optional[str], orgNames: Dict[
     config.hostOrgId = flowConfig.localId(refs.get('host_org_id')) or flowConfig.hostOrgId(serverSettings)
     if config.hostOrgId is not None:
         config.hostOrg = config.orgs.get(config.hostOrgId)
+    for name, attribute in (('MISP.baseurl', 'baseUrl'), ('MISP.external_baseurl', 'externalBaseUrl')):
+        value = settingValue(serverSettings, name)
+        if isinstance(value, str) and value.strip():
+            setattr(config, attribute, flowConfig.normaliseUrl(value))
     # MISP checks these two with `!== false`: only an explicit false turns them off
     config.orgBlocklistEnabled = settingValue(serverSettings, 'MISP.enableOrgBlocklisting') is not False
     config.eventBlocklistEnabled = settingValue(serverSettings, 'MISP.enableEventBlocklisting') is not False
@@ -341,12 +360,13 @@ def parseConfig(queryResult: dict, latestRelease: Optional[str], orgNames: Dict[
                 if uuid is not None:
                     members.add(uuid)
                     orgNames.setdefault(uuid, flowConfig.mispOps.text(member.get('name')))
-            servers, localAllOrgs = {}, False
+            servers, localAllOrgs, local = {}, False, False
             for entry in group.get('servers') or []:
                 if not isinstance(entry, dict):
                     continue
                 serverId = entry.get('server_id')
                 if serverId in (0, '0'):
+                    local = True
                     localAllOrgs = localAllOrgs or bool(entry.get('all_orgs'))
                 elif flowConfig.localId(serverId) is not None:
                     servers[str(flowConfig.localId(serverId))] = bool(entry.get('all_orgs'))
@@ -355,7 +375,8 @@ def parseConfig(queryResult: dict, latestRelease: Optional[str], orgNames: Dict[
             config.sharingGroups[uuid] = SharingGroup(
                 uuid=uuid, name=flowConfig.mispOps.text(group.get('name')), roaming=bool(group.get('roaming')),
                 members=members, servers=servers, localAllOrgs=localAllOrgs,
-                creator=Org(orgKey(creator.get('uuid')), flowConfig.mispOps.text(creator.get('name'))) if creator else None)
+                creator=Org(orgKey(creator.get('uuid')), flowConfig.mispOps.text(creator.get('name'))) if creator else None,
+                local=local)
     else:
         config.unreadable.append('sharingGroups')
 
