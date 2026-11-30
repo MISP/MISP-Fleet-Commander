@@ -216,6 +216,13 @@ class SocketioEmitter:
                        'finished': job.finished}
             self.socketio.emit('JOB_DONE', payload, to=userRoom(job.user_id))
 
+    def topology_changed(self, fleet):
+        """`{fleet_id}`: the data behind the fleet's Strategic View changed (its servers', or those of a server of
+        another fleet it is linked with): a map showing that fleet fetches its topology again"""
+        user_id = self._fleetOwner(fleet)
+        if user_id is not None:
+            self.socketio.emit('TOPOLOGY_CHANGED', {'fleet_id': self._id(fleet)}, to=userRoom(user_id))
+
     def fleet_update_timestamps(self, fleet, watched_timestamp = None, monitored_timestamp = None):
         user_id = self._fleetOwner(fleet)
         if user_id is None:

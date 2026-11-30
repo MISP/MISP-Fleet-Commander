@@ -179,6 +179,7 @@ def create_app():
         from application.controllers.queries import BPqueries
         from application.controllers.baselines import BPbaselines
         from application.controllers.prometheus import BPprometheus
+        from application.controllers.topology import BPtopology
         from application.controllers.websocket import registerListeners as registerWSListeners
 
         flaskApp.register_blueprint(BPuser)
@@ -194,6 +195,7 @@ def create_app():
         flaskApp.register_blueprint(BPqueries)
         flaskApp.register_blueprint(BPbaselines)
         flaskApp.register_blueprint(BPprometheus)
+        flaskApp.register_blueprint(BPtopology)
         registerWSListeners()
 
         from application.compression import compressResponse

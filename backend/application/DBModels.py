@@ -783,6 +783,32 @@ class UsageWidget(BaseModel):
                f"saved_query_id={self.saved_query_id!r})"
 
 
+class FleetLayoutPosition(BaseModel):
+    """Where a node sits on a fleet's Strategic View, as its owner left it. `node_key` names the node like the
+    topology does: `server:<id>` for a server of the viewer, the instance UUID or URL of a remote MISP, an
+    organisation syncing through a sync user"""
+    __tablename__ = 'fleet_layout_positions'
+    __table_args__ = (UniqueConstraint('fleet_id', 'node_key', name='uq_fleet_layout_positions_fleet_node'),)
+
+    id = db.Column(db.Integer,
+                   primary_key=True)
+    fleet_id = db.Column(db.Integer,
+                         db.ForeignKey('fleets.id', ondelete='CASCADE'),
+                         nullable=False,
+                         index=True)
+    node_key = db.Column(db.String(255),
+                         nullable=False)
+    x = db.Column(db.Float,
+                  nullable=False)
+    y = db.Column(db.Float,
+                  nullable=False)
+    updated = db.Column(db.Integer,
+                        nullable=False)
+
+    def __repr__(self):
+        return f"<FleetLayoutPosition>(fleet_id={self.fleet_id!r}, node_key={self.node_key!r})"
+
+
 METRIC_TIERS = ('raw', 'hour', 'day')
 
 
@@ -872,6 +898,33 @@ def forgetDeletedQueryHistory(mapper, connection, saved):
 @event.listens_for(Fleet, 'after_delete')
 def forgetDeletedFleetWidgets(mapper, connection, fleet):
     connection.execute(UsageWidget.__table__.delete().where(UsageWidget.__table__.c.fleet_id == fleet.id))
+
+
+@event.listens_for(Fleet, 'after_delete')
+def forgetDeletedFleetLayout(mapper, connection, fleet):
+    connection.execute(FleetLayoutPosition.__table__.delete()
+                       .where(FleetLayoutPosition.__table__.c.fleet_id == fleet.id))
+
+
+@event.listens_for(Server, 'after_insert')
+@event.listens_for(Server, 'after_update')
+@event.listens_for(Server, 'after_delete')
+def serverChangesTopology(mapper, connection, server):
+    """A server added, renamed, moved to another fleet or deleted changes the Strategic View of its owner (both
+    fleets for a move)"""
+    from sqlalchemy import inspect
+    from application.models import topology as topologyModel
+    fleetIds = {server.fleet_id} | set(inspect(server).attrs.fleet_id.history.deleted or ())
+    for fleetId in fleetIds:
+        topologyModel.changedSafely(server.user_id, fleetId)
+
+
+@event.listens_for(Fleet, 'after_update')
+@event.listens_for(Fleet, 'after_delete')
+def fleetChangesTopology(mapper, connection, fleet):
+    """Fleet names show on the maps of the owner's other fleets"""
+    from application.models import topology as topologyModel
+    topologyModel.changedSafely(fleet.user_id, None)
 
 
 @event.listens_for(Fleet, 'after_delete')

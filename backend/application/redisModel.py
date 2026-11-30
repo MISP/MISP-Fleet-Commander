@@ -77,6 +77,73 @@ def getServerSyncOrgs(server_uuid: str) -> Union[None, dict]:
     return json.loads(text) if text is not None else None
 
 
+def manyJson(prefix: str, ids: list) -> list:
+    """One `prefix:<id>` value per ID, decoded (None when missing), in one round trip"""
+    if not ids:
+        return []
+    return [json.loads(text) if text is not None else None
+            for text in redisClient.mget([f"{prefix}:{itemId}" for itemId in ids])]
+
+
+def getServerInfos(server_uuids: list) -> list:
+    return manyJson(KEY_SERVER_INFO, server_uuids)
+
+
+def getServerStatuses(server_uuids: list) -> list:
+    return manyJson(KEY_SERVER_STATUS, server_uuids)
+
+
+def getServerSyncOrgsMany(server_uuids: list) -> list:
+    return manyJson(KEY_SERVER_SYNC_ORGS, server_uuids)
+
+
+# Strategic View (models/topology.py): a counter per owner, bumped by every change of their servers' data; the
+# findings computed for a fleet at some value of it; the time of a fleet's last change and whether its notice is
+# scheduled
+KEY_TOPOLOGY_VERSION = 'topology-version'
+KEY_TOPOLOGY_FINDINGS = 'topology-findings'
+KEY_TOPOLOGY_CHANGED = 'topology-changed'
+KEY_TOPOLOGY_NOTICE = 'topology-notice'
+TOPOLOGY_FINDINGS_TTL = 3600
+TOPOLOGY_NOTICE_TTL = 60
+
+
+def bumpTopologyVersion(user_id: int) -> int:
+    return int(redisClient.incr(f"{KEY_TOPOLOGY_VERSION}:{user_id}"))
+
+
+def getTopologyVersion(user_id: int) -> int:
+    value = redisClient.get(f"{KEY_TOPOLOGY_VERSION}:{user_id}")
+    return int(value) if value is not None else 0
+
+
+def saveTopologyFindings(fleet_id: int, version: int, findings: dict) -> None:
+    redisClient.set(f"{KEY_TOPOLOGY_FINDINGS}:{fleet_id}", json.dumps({'version': version, 'findings': findings}),
+                    ex=TOPOLOGY_FINDINGS_TTL)
+
+
+def getTopologyFindings(fleet_id: int, version: int) -> Optional[dict]:
+    """The findings stored for the fleet, if computed at this version"""
+    text = redisClient.get(f"{KEY_TOPOLOGY_FINDINGS}:{fleet_id}")
+    entry = json.loads(text) if text is not None else None
+    return entry['findings'] if isinstance(entry, dict) and entry.get('version') == version else None
+
+
+def markTopologyChanged(fleet_id: int, now: float) -> bool:
+    """Record a change of the fleet; True when no notice is scheduled yet (the caller schedules one)"""
+    redisClient.set(f"{KEY_TOPOLOGY_CHANGED}:{fleet_id}", repr(float(now)))
+    return bool(redisClient.set(f"{KEY_TOPOLOGY_NOTICE}:{fleet_id}", '1', nx=True, ex=TOPOLOGY_NOTICE_TTL))
+
+
+def topologyChangedAt(fleet_id: int) -> Optional[float]:
+    value = redisClient.get(f"{KEY_TOPOLOGY_CHANGED}:{fleet_id}")
+    return float(value) if value is not None else None
+
+
+def clearTopologyNotice(fleet_id: int) -> None:
+    redisClient.delete(f"{KEY_TOPOLOGY_NOTICE}:{fleet_id}")
+
+
 def deleteServerData(server_uuid: str, server_id: Union[int, None] = None) -> None:
     """Forget everything cached about a server: needed now that snapshots no longer expire"""
     keys = [f"{key}:{server_uuid}" for key in (

@@ -18,6 +18,7 @@ from application.models import baselineDrift
 import application.models.flowConfig as flowConfigModel
 import application.models.organisations as organisationModel
 import application.models.queryCapability as queryCapabilityModel
+import application.models.topology as topologyModel
 
 import nest_asyncio
 nest_asyncio.apply()
@@ -66,8 +67,11 @@ def recordConnectionTest(server, testConnection):
     """Timestamp a connection test result and persist it, so that the last known state outlives the request"""
     if isinstance(testConnection, dict):
         testConnection['timestamp'] = int(time.time())
-    redisModel.saveServerStatus(server.uuid, testConnection)
+    previous = redisModel.getServerStatus(server.uuid)
+    status = redisModel.saveServerStatus(server.uuid, testConnection)
     publishHealth(server)
+    if topologyModel.reachable(previous) != topologyModel.reachable(status):
+        topologyModel.serverChanged(server)
     return testConnection
 
 
@@ -515,7 +519,9 @@ def attachConnectedServerStatusFor(server, connectedServers, remote_server_id):
 def saveInfo(server, fullQuery: dict) -> bool:
     # A refreshed server may have been upgraded, or its key's role changed: ask again when next needed
     queryCapabilityModel.forget(server.id)
-    return redisModel.saveServerInfo(server.uuid, fullQuery)
+    saved = redisModel.saveServerInfo(server.uuid, fullQuery)
+    topologyModel.serverChanged(server)
+    return saved
 
 def savePartialInfo(server, key: str, partialQuery: dict) -> bool:
     return savePartialInfos(server, {key: partialQuery})
@@ -525,7 +531,9 @@ def savePartialInfos(server, sections: dict) -> bool:
     fullQuery = redisModel.getServerInfo(server.uuid)
     if fullQuery is not None:
         fullQuery['query_result'].update(sections)
-        return redisModel.saveServerInfo(server.uuid, fullQuery)
+        saved = redisModel.saveServerInfo(server.uuid, fullQuery)
+        topologyModel.serverChanged(server)
+        return saved
     return False
 
 def getConnectedServerStatus(server, connectedServer):

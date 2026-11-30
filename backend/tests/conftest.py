@@ -31,6 +31,10 @@ def app(tmp_path_factory):
     from application.workers import tasks
     flaskApp = tasks.flaskApp
     flaskApp.config["TESTING"] = True
+    # Saving a snapshot schedules a Strategic View notice on the workers' queue: never from the tests, which record
+    # them where they matter
+    import application.models.topology as topologyModel
+    topologyModel.scheduleNotice = lambda fleet_id, delay=topologyModel.NOTICE_DELAY: None
     with flaskApp.app_context():
         application.db.create_all()
         yield flaskApp
