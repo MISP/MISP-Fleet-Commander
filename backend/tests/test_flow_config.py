@@ -79,7 +79,7 @@ def syncUser(userId, org, roleId=5, serverId="1"):
 
 
 ROLES = [{"Role": {"id": "3", "name": "User", "perm_sync": False}},
-         {"Role": {"id": "5", "name": "Sync user", "perm_sync": True, "perm_sync_internal": True,
+         {"Role": {"id": "5", "name": "Sync user", "perm_sync": True, "perm_sync_internal": True, "perm_publish": True,
                    "perm_admin": False, "perm_site_admin": False}},
          {"Role": {"id": "1", "name": "admin", "perm_sync": True, "perm_admin": True, "perm_site_admin": True}}]
 
@@ -153,7 +153,8 @@ def test_a_full_refresh_keeps_the_sync_configuration(fleet, misp):
 
     syncUsers = result["syncUsers"]
     assert syncUsers["roles"] == [{"id": 5, "name": "Sync user", "perm_sync_internal": True,
-                                   "perm_sync_authoritative": False}]
+                                   "perm_sync_authoritative": False, "perm_publish": True,
+                                   "perm_sharing_group": False}]
     assert [(user["id"], user["org"]["uuid"], user["server_id"]) for user in syncUsers["users"]] == [
         (20, PARTNER["uuid"], 1), (21, BLOCKED["uuid"], None)]
     assert syncUsers["users"][0]["email"] == "sync20@partner.test"
@@ -311,7 +312,7 @@ def test_rule_ids_that_need_a_lookup():
                   pullRules={"orgs": {"OR": ["9", "Some org"]}}),
              link(2, "https://b.test", push=False, pushRules={"tags": {"OR": ["50"]}})]
     links.append({"Server": {"id": "3", "push": "1", "push_rules": "not json"}})
-    assert pushRuleTagIds(links) == {12, 13}  # Link 2 does not push
+    assert pushRuleTagIds(links) == {12, 13, 50}  # Link 2 does not push: a sync user may be tied to it
     assert ruleOrgIds(links) == {8, 9}
 
 

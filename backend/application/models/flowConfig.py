@@ -180,7 +180,8 @@ def parseEventBlockRule(answer):
 
 def parseSyncRoles(answer):
     """The roles made for syncing: allowed to sync, not admins (the admin roles may sync too, but their users are
-    people and their tools). `[{id, name, perm_sync_internal, perm_sync_authoritative}]`"""
+    people and their tools). `[{id, name, perm_sync_internal, perm_sync_authoritative, perm_publish,
+    perm_sharing_group}]`: without `perm_publish`, what their user receives is stored unpublished and goes no further"""
     error = answerError(answer)
     if error is not None:
         return error
@@ -192,6 +193,8 @@ def parseSyncRoles(answer):
         'name': mispOps.text(role.get('name')),
         'perm_sync_internal': flag(role.get('perm_sync_internal')),
         'perm_sync_authoritative': flag(role.get('perm_sync_authoritative')),
+        'perm_publish': flag(role.get('perm_publish')),
+        'perm_sharing_group': flag(role.get('perm_sharing_group')),
     } for role in roles if localId(role.get('id')) is not None and flag(role.get('perm_sync'))
         and not flag(role.get('perm_admin')) and not flag(role.get('perm_site_admin'))],
         key=lambda role: role['id'])
@@ -294,12 +297,12 @@ def ruleOrgIds(links) -> set:
 
 
 def pushRuleTagIds(links) -> set:
-    """Tags the push rules of the links that push name by local ID: MISP compares them with the event's tag IDs"""
+    """Tags the push rules of the links name by local ID: MISP compares them with the event's tag IDs. The rules of a
+    link that does not push count too: when a remote pulls with a sync user tied to that link, MISP filters what it
+    lists with them"""
     ids = set()
     for link in links if isinstance(links, list) else []:
         server = linkServer(link)
-        if not flag(server.get('push')):
-            continue
         for value in ruleValues(decodedRules(server.get('push_rules')), 'tags'):
             if localId(value) is not None:
                 ids.add(localId(value))
