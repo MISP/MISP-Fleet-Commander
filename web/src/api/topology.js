@@ -21,6 +21,10 @@ export default {
     flow(fleetID, query) {
         return request(common.getClient().post(`/fleets/${fleetID}/flow`, query))
     },
+    // What crosses the edge of the servers the viewer manages → `{crossings, borders, off_map}`
+    boundary(fleetID) {
+        return request(common.getClient().get(`/fleets/${fleetID}/boundary`))
+    },
     // `positions`: node key → {x, y}; `replace` drops every other saved position (Re-arrange)
     saveLayout(fleetID, positions, replace = false) {
         return request(common.getClient().put(`/fleets/${fleetID}/layout`, { positions, replace }))

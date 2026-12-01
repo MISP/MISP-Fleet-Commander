@@ -144,7 +144,7 @@
         <div v-if="open && !isLink" class="details">
             <table class="info-simple">
                 <tr v-if="mechanism.user"><th>User</th><td>{{ mechanism.user.email }}</td></tr>
-                <tr v-if="mechanism.matched_by"><th>Matched by</th><td>{{ mechanism.matched_by === "none" ? "organisation only (no server)" : "the link's remote organisation" }}</td></tr>
+                <tr v-if="mechanism.matched_by"><th>Matched by</th><td>{{ matchedBy }}</td></tr>
                 <tr v-if="activity"><th>Last 24 h</th><td>{{ activity }}</td></tr>
             </table>
         </div>
@@ -164,7 +164,14 @@ import ConnectionPostTest from "@/views/servers/elements/connectionStates/connec
 import moment from "moment"
 import { agoLabel, linkTestMixin } from "@/helpers/linkHealth"
 import LevelPill from "./LevelPill.vue"
+import { activityLine } from "../map/boundaryModel"
 import { MECHANISM_META, alsoLabel, mechanismSentence, rulesCount } from "./panelHelpers"
+
+const MATCHED_BY = {
+    server_id: "the link the sync user is tied to",
+    org: "the link's remote organisation",
+    none: "its organisation only (no link)",
+}
 
 export default {
     name: "PanelMechanismBlock",
@@ -271,7 +278,14 @@ export default {
             if (!activity) {
                 return ""
             }
-            return `${activity.events_24h || 0} events, ${activity.requests_24h || 0} requests`
+            const parts = [activityLine(activity)]
+            if (activity.last_api_access) {
+                parts.push(`last API access ${agoLabel(activity.last_api_access, this.now)}`)
+            }
+            return parts.join(" · ")
+        },
+        matchedBy() {
+            return MATCHED_BY[this.mechanism.matched_by] || this.mechanism.matched_by
         },
     },
     watch: {

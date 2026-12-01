@@ -74,7 +74,7 @@ describe("map model", () => {
         expect(wontForward.badge.state).toBe("wont_forward")
         expect(nodeVisual(topology.nodes[2], 2).badge.color).toBe(COLORS.degraded)
         expect(nodeVisual(topology.nodes[4], 1).shape).toBe("hexagon")
-        expect(nodeVisual(topology.nodes[6], 1).dashed).toBe(true)
+        expect(nodeVisual(topology.nodes[6], 1).shape).toBe("square")
     })
 
     it("colours an edge by whether data gets through", () => {

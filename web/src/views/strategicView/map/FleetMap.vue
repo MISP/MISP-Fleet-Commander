@@ -18,8 +18,14 @@ import "pivotick/dist/pivotick.css"
 import { Pivotick } from "pivotick"
 import { KIND_LABEL, LEVEL_LABEL, RING_LABEL, degrees, displayLabels, edgeSignature, edgeVisual, indexTopology, neighbourhood, nodeSignature, topologyDiff } from "./mapModel"
 import { EDGE_STATE_LABEL, STATUS_LABEL, flowEdgeSignature, flowEdgeVisual, flowNodeSignature } from "./flowModel"
+import {
+    EDGE_STATE_LABEL as BOUNDARY_EDGE_LABEL, NODE_STATE_LABEL as BOUNDARY_NODE_LABEL, OUTSIDE_KINDS, boundaryEdgeSignature, boundaryEdgeVisual,
+    boundaryNodeSignature, live,
+} from "./boundaryModel"
 import { completePositions, settleOutside } from "./layoutPlacement"
-import { edgeStyle, flowEdgeStyle, flowNodeStyle, graphOptions, nodeStyle, rawEdge, rawGraph, rawNode } from "./pivotickAdapter"
+import {
+    boundaryEdgeStyle, boundaryNodeStyle, edgeStyle, flowEdgeStyle, flowNodeStyle, graphOptions, nodeStyle, rawEdge, rawGraph, rawNode,
+} from "./pivotickAdapter"
 
 const HULL_RULE = {
     kind: "custom",
@@ -57,7 +63,8 @@ export default {
         selectedId: { type: String, default: null },
         // What stays bright: {nodes: Set, edges: Set} (a finding, a flow); it wins over the selection's neighbourhood
         focus: { type: Object, default: null },
-        // A flow drawn over the map (flowModel's analyseFlow): {status: Map, edgeStates: Map, nodes}; null = base map
+        // A lens drawn over the map: a flow (flowModel's analyseFlow: {status, edgeStates, nodes}) or the boundary
+        // (boundaryModel's analyseBoundary: {kind: "boundary", nodeStates, edgeStates, byNode}); null = base map
         overlay: { type: Object, default: null },
         hullLabel: { type: String, default: "" },
         // Pixels of the canvas covered by floating controls: fitting and revealing keep clear of them
@@ -316,35 +323,55 @@ export default {
             if (!graph || !topology) {
                 return
             }
-            const overlay = this.overlay
             const counts = degrees(topology)
             const labels = this.labels
             for (const node of topology.nodes) {
-                const degree = counts.get(node.key)
-                const label = labels.get(node.key)
-                const state = overlay ? overlay.status.get(node.key) || "unreached" : null
-                const signature = overlay ? flowNodeSignature(node, degree, label, state) : nodeSignature(node, degree, label)
-                if (this.styled.get(node.key) === signature) {
+                const look = this.nodeLook(node, counts.get(node.key), labels.get(node.key))
+                if (this.styled.get(node.key) === look.signature) {
                     continue
                 }
                 const drawn = graph.getMutableNode(node.key)
                 if (drawn) {
-                    drawn.setStyle(overlay ? flowNodeStyle(node, degree, label, state) : nodeStyle(node, degree, label))
-                    this.styled.set(node.key, signature)
+                    drawn.setStyle(look.style())
+                    this.styled.set(node.key, look.signature)
                 }
             }
             for (const edge of topology.edges) {
-                const state = overlay ? overlay.edgeStates.get(edge.id) || "untouched" : null
-                const signature = overlay ? flowEdgeSignature(edge, state) : edgeSignature(edge)
-                if (this.styled.get(edge.id) === signature) {
+                const look = this.edgeLook(edge)
+                if (this.styled.get(edge.id) === look.signature) {
                     continue
                 }
                 const drawn = graph.getMutableEdge(edge.id)
                 if (drawn) {
-                    drawn.setStyle(overlay ? flowEdgeStyle(edge, state) : edgeStyle(edge))
-                    this.styled.set(edge.id, signature)
+                    drawn.setStyle(look.style())
+                    this.styled.set(edge.id, look.signature)
                 }
             }
+        },
+        // The look a node should have under the current lens: its signature, and its style (built only when needed)
+        nodeLook(node, degree, label) {
+            const overlay = this.overlay
+            if (overlay && overlay.kind === "boundary") {
+                const state = overlay.nodeStates.get(node.key) || "inside"
+                return { signature: boundaryNodeSignature(node, degree, label, state), style: () => boundaryNodeStyle(node, degree, label, state) }
+            }
+            if (overlay) {
+                const state = overlay.status.get(node.key) || "unreached"
+                return { signature: flowNodeSignature(node, degree, label, state), style: () => flowNodeStyle(node, degree, label, state) }
+            }
+            return { signature: nodeSignature(node, degree, label), style: () => nodeStyle(node, degree, label) }
+        },
+        edgeLook(edge) {
+            const overlay = this.overlay
+            if (overlay && overlay.kind === "boundary") {
+                const entry = overlay.edgeStates.get(edge.id) || { state: "inside" }
+                return { signature: boundaryEdgeSignature(edge, entry), style: () => boundaryEdgeStyle(edge, entry) }
+            }
+            if (overlay) {
+                const state = overlay.edgeStates.get(edge.id) || "untouched"
+                return { signature: flowEdgeSignature(edge, state), style: () => flowEdgeStyle(edge, state) }
+            }
+            return { signature: edgeSignature(edge), style: () => edgeStyle(edge) }
         },
 
         // ---- Selection and emphasis
@@ -528,6 +555,10 @@ export default {
                 if (node.kind === "managed" && node.ring && node.ring !== "ok") {
                     box.appendChild(el("div", `fleet-map-tip-state fleet-map-tip-${node.ring}`, RING_LABEL[node.ring]))
                 }
+                if (this.overlay && this.overlay.kind === "boundary") {
+                    box.appendChild(this.boundaryTipLine(id, node))
+                    return box
+                }
                 if (this.overlay) {
                     box.appendChild(this.flowTipLine(id))
                     return box
@@ -546,6 +577,17 @@ export default {
             const to = index.nodes.get(edge.to)
             const name = (key, node) => (this.labels && this.labels.get(key)) || (node ? node.label : key)
             box.appendChild(el("div", "fleet-map-tip-title", `${name(edge.from, from)} → ${name(edge.to, to)}`))
+            if (this.overlay && this.overlay.kind === "boundary") {
+                const entry = this.overlay.edgeStates.get(id) || { state: "inside" }
+                const line = el("div", "fleet-map-tip-sub")
+                const mark = el("span", "fleet-map-tip-dot")
+                mark.style.background = boundaryEdgeVisual(edge, entry).color
+                line.appendChild(mark)
+                const uncertain = entry.uncertain ? " · inferred or untested" : ""
+                line.appendChild(document.createTextNode(BOUNDARY_EDGE_LABEL[entry.state] + uncertain))
+                box.appendChild(line)
+                return box
+            }
             if (this.overlay) {
                 const state = this.overlay.edgeStates.get(id) || "untouched"
                 const line = el("div", "fleet-map-tip-sub")
@@ -565,6 +607,22 @@ export default {
             const count = (edge.mechanisms || []).length
             box.appendChild(el("div", "fleet-map-tip-sub", `${count} mechanism${count === 1 ? "" : "s"}${edge.redundancy_degraded ? " · redundancy degraded" : ""}`))
             return box
+        },
+        // "Receives your data · from 2 servers" / "Crosses the edge · 3 out, 1 in"
+        boundaryTipLine(key, node) {
+            const state = this.overlay.nodeStates.get(key) || "inside"
+            const mine = (this.overlay.byNode.get(key) || []).filter(live)
+            const parts = [BOUNDARY_NODE_LABEL[state]]
+            if (OUTSIDE_KINDS.has(node.kind)) {
+                const borders = new Set(mine.map((crossing) => crossing.inside)).size
+                if (borders > 0) {
+                    parts.push(`with ${borders} server${borders === 1 ? "" : "s"}`)
+                }
+            } else if (mine.length > 0) {
+                const out = mine.filter((crossing) => crossing.direction === "out").length
+                parts.push(`${out} out, ${mine.length - out} in`)
+            }
+            return el("div", `fleet-map-tip-state fleet-map-tip-boundary-${state}`, parts.join(" · "))
         },
         // "Reached · 2 hops · at the next pull"
         flowTipLine(key) {
@@ -729,6 +787,23 @@ export default {
 }
 
 .fleet-map-tip-flow-unreached {
+    color: #616263;
+}
+
+.fleet-map-tip-boundary-receives {
+    color: #29235c;
+}
+
+.fleet-map-tip-boundary-sends {
+    color: #1d71b8;
+}
+
+.fleet-map-tip-boundary-border {
+    color: #003a5a;
+}
+
+.fleet-map-tip-boundary-quiet,
+.fleet-map-tip-boundary-inside {
     color: #616263;
 }
 

@@ -263,7 +263,8 @@ export default {
 .count-cut_off { background: #dc3545; }
 .count-maybe { background: #30a1db; }
 
-.row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 16px; border: 0; border-top: 1px solid var(--health-rule, #e3e6ea); background: transparent; text-align: left; cursor: pointer; font-family: inherit; font-size: 0.8125rem; color: #212529; transition: background-color 150ms; }
+/* `row` is also Bootstrap's grid row: its negative margins and wrapping are undone */
+.row { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; width: 100%; margin: 0; padding: 8px 16px; border: 0; border-top: 1px solid var(--health-rule, #e3e6ea); background: transparent; text-align: left; cursor: pointer; font-family: inherit; font-size: 0.8125rem; color: #212529; transition: background-color 150ms; }
 .row:hover { background: var(--health-focus-bg, #f4f8fc); }
 .row:focus-visible { outline: 2px solid #30a1db; outline-offset: -2px; }
 .grow { flex: 1; min-width: 0; }

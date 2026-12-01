@@ -13,7 +13,7 @@
                     <span>{{ row.label }}</span>
                 </div>
             </div>
-            <div class="note">{{ lens === "flow" ? "Bar = the event stops before this server." : "Arrow = direction of data flow." }}</div>
+            <div class="note">{{ note }}</div>
         </div>
     </section>
 </template>
@@ -21,6 +21,7 @@
 <script>
 import { COLORS } from "../map/mapModel"
 import { FLOW_COLORS as F } from "../map/flowModel"
+import { BOUNDARY_COLORS as B } from "../map/boundaryModel"
 
 const C = COLORS
 
@@ -46,7 +47,7 @@ const GROUPS = [
             { label: "Managed server", svg: `<circle cx="17" cy="8" r="6" fill="${C.managedFill}" stroke="${C.indigo}" stroke-width="2.4"/>` },
             { label: "Other fleet", svg: `<path d="M17,1.5 L22.6,4.75 L22.6,11.25 L17,14.5 L11.4,11.25 L11.4,4.75 Z" fill="${C.otherFleetFill}" stroke="${C.blue}" stroke-width="2.2" stroke-linejoin="round"/>` },
             { label: "External server", svg: `<circle cx="17" cy="8" r="4" fill="${C.externalFill}" stroke="${C.grey}" stroke-width="1.5"/>` },
-            { label: "Org via sync user", svg: `<circle cx="17" cy="8" r="4.4" fill="#fff" stroke="${C.steel}" stroke-width="1.8" stroke-dasharray="2.2 2"/>` },
+            { label: "Org via sync user", svg: `<rect x="12.8" y="3.8" width="8.4" height="8.4" fill="#fff" stroke="${C.steel}" stroke-width="1.8"/>` },
             { label: "Won't forward", svg: badge(C.broken) },
             { label: "Config may be outdated", svg: badge(C.degraded) },
         ],
@@ -98,6 +99,37 @@ const FLOW_GROUPS = [
     },
 ]
 
+// A leaving edge with its filters drawn as a small hollow diamond at the sender
+function gated(color, width) {
+    return `<path d="M5,4.6 L8.4,8 L5,11.4 L1.6,8 Z" fill="#fff" stroke="${color}" stroke-width="1.4"/>`
+        + `<line x1="9.5" y1="8" x2="26" y2="8" stroke="${color}" stroke-width="${width}" stroke-linecap="round"/>`
+        + `<path d="M24,3.8 L32,8 L24,12.2 L26,8 Z" fill="${color}"/>`
+}
+
+const BOUNDARY_GROUPS = [
+    {
+        title: "Servers",
+        rows: [
+            { label: "Managed server", svg: node(C.managedFill, C.indigo, 2.4, 1) },
+            { label: "Other fleet", svg: GROUPS[0].rows[1].svg },
+            { label: "Receives your data", svg: node(B.outFill, B.out, 2.4, 1) },
+            { label: "Sends you data", svg: node("#fff", B.in, 2.4, 1) },
+            { label: "Org via sync user", svg: GROUPS[0].rows[3].svg },
+        ],
+    },
+    {
+        title: "Edges",
+        rows: [
+            { label: "Leaves, unfiltered", svg: flow(B.out, 3, 0.95, false, false) },
+            { label: "Leaves through filters", svg: gated(B.out, 1.8) },
+            { label: "Comes in", svg: flow(B.in, 2, 0.95, false, false) },
+            { label: "Inferred or untested", svg: flow(B.out, 1.8, 0.95, true, false) },
+            { label: "Broken", svg: flow(C.broken, 2.4, 1, false, false) },
+            { label: "Inside what you manage", svg: flow(B.inside, 1, 0.4, false, false) },
+        ],
+    },
+]
+
 export default {
     name: "PanelMapLegend",
     props: {
@@ -113,7 +145,16 @@ export default {
     },
     computed: {
         groups() {
-            return this.lens === "flow" ? FLOW_GROUPS : GROUPS
+            if (this.lens === "flow") {
+                return FLOW_GROUPS
+            }
+            return this.lens === "boundary" ? BOUNDARY_GROUPS : GROUPS
+        },
+        note() {
+            if (this.lens === "flow") {
+                return "Bar = the event stops before this server."
+            }
+            return this.lens === "boundary" ? "Diamond = filters at the sender." : "Arrow = direction of data flow."
         },
     },
 }
@@ -130,7 +171,8 @@ export default {
 .body { padding: 8px 12px 12px; border-top: 1px solid var(--health-rule, #e3e6ea); max-height: min(60vh, 420px); overflow-y: auto; }
 .group + .group { margin-top: 8px; }
 .group-head { font-size: 0.6875rem; text-transform: uppercase; letter-spacing: .05em; font-weight: 600; color: #6c757d; margin-bottom: 2px; }
-.row { display: flex; align-items: center; gap: 8px; height: 22px; font-size: 0.75rem; color: #343a40; }
+/* `row` is also Bootstrap's grid row: its negative margins and wrapping are undone */
+.row { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; height: 22px; margin: 0; font-size: 0.75rem; color: #343a40; }
 .swatch { flex: 0 0 auto; overflow: visible; }
 .note { margin-top: 8px; font-size: 0.6875rem; color: #6c757d; }
 </style>

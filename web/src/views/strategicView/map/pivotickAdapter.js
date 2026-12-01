@@ -3,9 +3,11 @@
 
 import { COLORS, degrees, displayLabels, edgeVisual, nodeVisual } from "./mapModel"
 import { flowEdgeVisual, flowNodeVisual } from "./flowModel"
+import { boundaryEdgeVisual, boundaryNodeVisual } from "./boundaryModel"
 
 export const REDUNDANCY_MARKER = "mfcRedundancy"
 export const STOP_MARKER = "mfcStop"
+export const GATE_MARKER = "mfcGate"
 
 export function nodeStyle(node, degree, label) {
     return nodeStyleOf(nodeVisual(node, degree, label))
@@ -14,6 +16,11 @@ export function nodeStyle(node, degree, label) {
 // The same node in a flow (`state`: source, reached, maybe, cut_off, unreached)
 export function flowNodeStyle(node, degree, label, state) {
     return nodeStyleOf(flowNodeVisual(node, degree, label, state))
+}
+
+// The same node at the boundary (`state`: see boundaryModel's NODE_STATE_LABEL)
+export function boundaryNodeStyle(node, degree, label, state) {
+    return nodeStyleOf(boundaryNodeVisual(node, degree, label, state))
 }
 
 function nodeStyleOf(visual) {
@@ -58,6 +65,11 @@ export function flowEdgeStyle(edge, state) {
     return edgeStyleOf(flowEdgeVisual(edge, state))
 }
 
+// The same edge at the boundary (`entry`: boundaryModel's edgeState)
+export function boundaryEdgeStyle(edge, entry) {
+    return edgeStyleOf(boundaryEdgeVisual(edge, entry))
+}
+
 function edgeStyleOf(visual) {
     const style = {
         strokeColor: visual.color,
@@ -69,7 +81,7 @@ function edgeStyleOf(visual) {
         markerEnd: visual.marker === "stop" ? STOP_MARKER : "arrow",
     }
     // Pivotick merges styles: say explicitly that there is no start marker, so a live update can remove one
-    style.markerStart = visual.redundancyMarker ? REDUNDANCY_MARKER : null
+    style.markerStart = visual.gate ? GATE_MARKER : visual.redundancyMarker ? REDUNDANCY_MARKER : null
     return { edge: style }
 }
 
@@ -150,6 +162,17 @@ export function graphOptions({ pinned, callbacks, simulationCallbacks, tooltip, 
                     refY: 0,
                     markerWidth: 11,
                     markerHeight: 13,
+                    markerUnits: "userSpaceOnUse",
+                    orient: "auto",
+                },
+                // A hollow diamond just out of the sender: what leaves goes through filters (no fill: it follows the edge)
+                [GATE_MARKER]: {
+                    pathD: "M0,5L5,0L10,5L5,10Z M2.7,5L5,7.3L7.3,5L5,2.7Z",
+                    viewBox: "0 0 10 10",
+                    refX: -1.5,
+                    refY: 5,
+                    markerWidth: 11,
+                    markerHeight: 11,
                     markerUnits: "userSpaceOnUse",
                     orient: "auto",
                 },

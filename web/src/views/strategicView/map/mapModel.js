@@ -65,7 +65,7 @@ export function nodeRadius(node, degree) {
         return 11
     }
     if (node.kind === "sync_org") {
-        return 5.5
+        return 4.6   // Half the side of a square: about the area of an external server's disc
     }
     return 5
 }
@@ -148,9 +148,10 @@ export function nodeVisual(node, degree, label) {
         visual.stroke = COLORS.blue
         visual.strokeWidth = 2.5
     } else if (node.kind === "sync_org") {
+        // An organisation, not a server: a square (the canvas can't dash one node's ring)
+        visual.shape = "square"
         visual.stroke = COLORS.steel
         visual.strokeWidth = 1.8
-        visual.dashed = true
         visual.labelColor = COLORS.greyDark
     } else {
         visual.fill = COLORS.externalFill

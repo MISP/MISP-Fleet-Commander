@@ -10,7 +10,7 @@
                 :positions="savedPositions"
                 :selected-id="selectedId"
                 :focus="mapFocus"
-                :overlay="flowView"
+                :overlay="flowView || boundaryView"
                 :hull-label="hullLabel"
                 :insets="insets"
                 @select="selectFromMap"
@@ -45,9 +45,6 @@
                         @click="setLens(entry.value)"
                     >
                         <i :class="entry.icon" aria-hidden="true"></i> {{ entry.label }}
-                    </button>
-                    <button type="button" class="sv-lens" role="tab" aria-selected="false" disabled title="Coming soon: what leaves the servers you manage">
-                        <i class="far fa-object-ungroup" aria-hidden="true"></i> Boundary
                     </button>
                 </div>
                 <div class="sv-bar-right">
@@ -152,6 +149,19 @@
                     </template>
                     <p v-else-if="topology" class="sv-column-note">The fleet has no server to trace an event from.</p>
                 </div>
+                <div v-else-if="!selectedId && lens === 'boundary'" key="boundary" ref="overviewScroll" class="sv-column-body" @scroll.passive="overviewScroll = $event.target.scrollTop">
+                    <BoundarySummary
+                        v-if="topology"
+                        :topology="topology"
+                        :view="boundaryView"
+                        :filter="boundaryFilter"
+                        :loading="boundaryLoading"
+                        :error="boundaryError"
+                        @filter="setBoundaryFilter"
+                        @select="selectFromPanel"
+                        @switch-fleet="switchFleet"
+                    ></BoundarySummary>
+                </div>
                 <div v-else-if="!selectedId" key="overview" ref="overviewScroll" class="sv-column-body" @scroll.passive="overviewScroll = $event.target.scrollTop">
                     <template v-if="topology">
                         <OverviewSection :topology="topology"></OverviewSection>
@@ -160,9 +170,18 @@
                 </div>
                 <div v-else key="selection" class="sv-column-body">
                     <button type="button" class="sv-back" @click="clearSelection">
-                        <i class="fas fa-arrow-left" aria-hidden="true"></i> {{ lens === "flow" ? "Flow" : "Overview & findings" }}
+                        <i class="fas fa-arrow-left" aria-hidden="true"></i> {{ backLabel }}
                         <kbd class="sv-back-key">Esc</kbd>
                     </button>
+                    <BoundarySelection
+                        v-if="lens === 'boundary' && boundaryView"
+                        :key="`boundary:${selectedId}`"
+                        :topology="topology"
+                        :view="boundaryView"
+                        :selected-id="selectedId"
+                        @select="selectFromPanel"
+                        @trace="traceFrom"
+                    ></BoundarySelection>
                     <FlowSelection
                         v-if="lens === 'flow' && flowView"
                         :key="`flow:${selectedId}`"
@@ -210,7 +229,10 @@ import topologyApi from "@/api/topology"
 import FleetMap from "@/views/strategicView/map/FleetMap.vue"
 import { KIND_LABEL, allFindings, edgeOfLink, findingFocus, indexTopology, searchNodes } from "@/views/strategicView/map/mapModel"
 import { analyseFlow, apiQuery, defaultSource, emptyQuery, flowFocus, pathTo, queryReady, restoreQuery, withSource } from "@/views/strategicView/map/flowModel"
+import { FILTERS as BOUNDARY_FILTERS, analyseBoundary, boundaryFocus, selectionFocus } from "@/views/strategicView/map/boundaryModel"
 import OverviewSection from "@/views/strategicView/panels/OverviewSection.vue"
+import BoundarySummary from "@/views/strategicView/panels/BoundarySummary.vue"
+import BoundarySelection from "@/views/strategicView/panels/BoundarySelection.vue"
 import FlowForm from "@/views/strategicView/panels/FlowForm.vue"
 import FlowResult from "@/views/strategicView/panels/FlowResult.vue"
 import FlowSelection from "@/views/strategicView/panels/FlowSelection.vue"
@@ -229,7 +251,9 @@ const FLOW_KEY = "mfc.strategicView.flow."
 const LENSES = [
     { value: "map", label: "Map", icon: "fas fa-map", title: "The fleet's flows and their health" },
     { value: "flow", label: "Flow", icon: "fas fa-route", title: "Where an event would go, and where it stops" },
+    { value: "boundary", label: "Boundary", icon: "far fa-object-ungroup", title: "What crosses the edge of the servers you manage, and through which filters" },
 ]
+const LENS_VALUES = LENSES.map((entry) => entry.value)
 
 // Browser storage is a convenience: private windows and blocked site data make it throw
 function stored(storage, key) {
@@ -255,6 +279,8 @@ export default {
         Layout,
         FleetMap,
         OverviewSection,
+        BoundarySummary,
+        BoundarySelection,
         FindingsSection,
         FlowForm,
         FlowResult,
@@ -288,13 +314,18 @@ export default {
             linkTest: { startedAt: null, waiting: false, timer: null },
             insets: MAP_INSETS,
             lenses: LENSES,
-            lens: stored("localStorage", LENS_KEY) === "flow" ? "flow" : "map",
+            lens: LENS_VALUES.includes(stored("localStorage", LENS_KEY)) ? stored("localStorage", LENS_KEY) : "map",
             // The event traced in the Flow lens, and the answers for it ("as configured" too, to see what is cut off)
             flowQuery: null,
             flowResult: null,
             flowCompare: null,
             flowLoading: false,
             flowError: "",
+            // What crosses the edge of the servers the viewer manages, and which of it the column and the map keep
+            boundary: null,
+            boundaryLoading: false,
+            boundaryError: "",
+            boundaryFilter: "all",
         }
     },
     // Not reactive on purpose; set before the immediate fleet watcher runs `load()`
@@ -306,6 +337,7 @@ export default {
         this.loadedFleet = null
         this.flowTimer = null
         this.flowToken = 0
+        this.boundaryToken = 0
     },
     computed: {
         ...mapState({
@@ -341,7 +373,14 @@ export default {
             }
             return analyseFlow(this.topology, this.flowResult, this.flowCompare, this.index)
         },
-        // What stays bright: in Flow, the event's way (to the selection when there is one); else a finding
+        boundaryView() {
+            if (this.lens !== "boundary" || !this.topology || !this.boundary) {
+                return null
+            }
+            return analyseBoundary(this.topology, this.boundary, this.index)
+        },
+        // What stays bright: in Flow, the event's way (to the selection when there is one); in Boundary, what crosses
+        // (the selection's crossings, or those the column's filter keeps); else a finding
         mapFocus() {
             if (this.lens === "flow") {
                 if (!this.flowView) {
@@ -349,7 +388,19 @@ export default {
                 }
                 return this.selectedId ? pathTo(this.flowView, this.selectedId, this.index) : flowFocus(this.flowView, this.topology, this.index)
             }
+            if (this.lens === "boundary") {
+                if (!this.boundaryView) {
+                    return null
+                }
+                return this.selectedId ? selectionFocus(this.boundaryView, this.selectedId, this.index) : boundaryFocus(this.boundaryView, this.boundaryFilter)
+            }
             return this.findingFocus
+        },
+        backLabel() {
+            if (this.lens === "flow") {
+                return "Flow"
+            }
+            return this.lens === "boundary" ? "Boundary" : "Overview & findings"
         },
         hullLabel() {
             const count = this.topology ? this.topology.nodes.filter(node => node.kind === "managed").length : 0
@@ -413,6 +464,7 @@ export default {
             this.findingId = null
             this.focusMechanism = null
             this.resetFlow()
+            this.resetBoundary()
             this.flushPositions()
             try {
                 const [topology, layout] = await Promise.all([topologyApi.topology(fleet.id), topologyApi.layout(fleet.id)])
@@ -425,6 +477,8 @@ export default {
                 this.mapKey += 1
                 if (this.lens === "flow") {
                     this.startFlow()
+                } else if (this.lens === "boundary") {
+                    this.loadBoundary()
                 }
             } catch (error) {
                 this.topology = null
@@ -452,6 +506,9 @@ export default {
                     this.topology = Object.freeze(topology)
                     this.dropMissingSelection()
                     this.refreshFlow()
+                    if (this.lens === "boundary") {
+                        this.loadBoundary()
+                    }
                 }
             } catch (error) {
                 // The next change notice or a page reload brings it back
@@ -570,6 +627,53 @@ export default {
                 this.flowToken += 1
                 clearTimeout(this.flowTimer)
                 this.flowLoading = false
+            }
+            if (lens === "boundary") {
+                this.loadBoundary()
+            } else {
+                this.boundaryToken += 1
+                this.boundaryLoading = false
+            }
+        },
+
+        // ---- The Boundary lens: asked when the lens opens and after every change of the map (cheap: no event is
+        // traced); an answer for an older question is dropped
+        async loadBoundary() {
+            const fleet = this.selectedFleet
+            if (!fleet || !this.topology) {
+                return
+            }
+            const token = ++this.boundaryToken
+            this.boundaryLoading = true
+            this.boundaryError = ""
+            try {
+                const answer = await topologyApi.boundary(fleet.id)
+                if (token === this.boundaryToken) {
+                    this.boundary = Object.freeze(answer)
+                }
+            } catch (error) {
+                if (token === this.boundaryToken) {
+                    this.boundary = null
+                    this.boundaryError = typeof error === "string" ? error : "The server did not answer."
+                }
+            } finally {
+                if (token === this.boundaryToken) {
+                    this.boundaryLoading = false
+                }
+            }
+        },
+        resetBoundary() {
+            this.boundaryToken += 1
+            this.boundary = null
+            this.boundaryLoading = false
+            this.boundaryError = ""
+            this.boundaryFilter = "all"
+        },
+        setBoundaryFilter(filter) {
+            this.boundaryFilter = BOUNDARY_FILTERS[filter] ? filter : "all"
+            // A narrower filter may keep only part of the map: bring it into view
+            if (this.boundaryFilter !== "all" && this.$refs.map && this.mapFocus && this.mapFocus.nodes.size) {
+                this.$refs.map.revealKeys(this.mapFocus.nodes)
             }
         },
         // Entering the lens: the selected server becomes the source; else the query of this fleet kept in this tab,
@@ -716,6 +820,8 @@ export default {
             }
             if (this.selectedId) {
                 this.clearSelection()
+            } else if (this.lens === "boundary" && this.boundaryFilter !== "all") {
+                this.boundaryFilter = "all"
             } else if (this.findingId) {
                 this.findingId = null
             }
