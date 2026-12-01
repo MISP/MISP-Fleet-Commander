@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The Strategic View of a fleet: its data-flow map, what an event would reach, where its nodes sit"""
+"""The Strategic View of a fleet: its data-flow map, what an event would reach, what crosses its edge, where its nodes
+sit"""
 
 from flask import Blueprint, jsonify, request
 
@@ -30,6 +31,17 @@ def flow(user, fleet_id):
     """Where an event published on a server would go: `{source, org?, distribution, sharing_group?, tags?, mode?}`"""
     try:
         return jsonify(topologyModel.flow(user, fleet_id, request.get_json(silent=True)))
+    except topologyModel.TopologyError as e:
+        return refused(e)
+
+
+@BPtopology.route('/fleets/<int:fleet_id>/boundary', methods=['GET'])
+@token_required
+def boundary(user, fleet_id):
+    """What crosses the edge of the servers the viewer manages: per mechanism between one of their servers and a server
+    or an organisation they don't manage, what it lets out or in and through which filters"""
+    try:
+        return jsonify(topologyModel.boundary(user, fleet_id))
     except topologyModel.TopologyError as e:
         return refused(e)
 

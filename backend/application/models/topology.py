@@ -18,6 +18,7 @@ from typing import Dict, Optional, Tuple
 from application import db, redisModel
 from application.DBModels import Fleet, FleetLayoutPosition, Server, User
 from application.health.engine import Context, evaluate_server
+from application.topology import boundary as boundaryModule
 from application.topology import findings as findingsModule
 from application.topology import flow as flowModule
 from application.topology import graph as graphModule
@@ -164,6 +165,15 @@ def flow(user, fleet_id: int, body) -> dict:
     except flowModule.FlowError as e:
         raise TopologyError(e.message, e.status)
     return result.to_dict(graph.onMap())
+
+
+# Boundary
+
+def boundary(user, fleet_id: int) -> dict:
+    """What crosses the edge of the servers the viewer manages, on this fleet's map"""
+    fleet = ownedFleet(user, fleet_id)
+    graph, _ = graphFor(user, fleet.id)
+    return boundaryModule.boundary(graph)
 
 
 # Layout

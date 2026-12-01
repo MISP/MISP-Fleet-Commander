@@ -95,6 +95,7 @@ def test_only_the_owner_sees_a_topology(api, fleets, make_user):
     assert api(other, 'get', f'/fleets/{fleetA.id}/topology').status_code == 404
     assert api(other, 'post', f'/fleets/{fleetA.id}/flow', {'source': 1, 'distribution': 3}).status_code == 404
     assert api(other, 'get', f'/fleets/{fleetA.id}/layout').status_code == 404
+    assert api(other, 'get', f'/fleets/{fleetA.id}/boundary').status_code == 404
 
 
 def test_findings_are_kept_until_a_server_changes(api, fleets, monkeypatch, notices):
@@ -159,6 +160,27 @@ def test_a_bad_flow_query_is_refused(api, fleets, body, status):
         body = dict(body, source=servers[101].id)
     answer = api(user, 'post', f'/fleets/{fleetA.id}/flow', body)
     assert answer.status_code == status and answer.json['error']
+
+
+# Boundary
+
+def test_the_boundary_lists_what_crosses_the_edge(api, fleets, notices):
+    import application.models.servers as serverModel
+    user, fleetA, _, servers = fleets
+    # Fleet A's servers only talk to each other and to fleet B: nothing crosses
+    assert api(user, 'get', f'/fleets/{fleetA.id}/boundary').json == {'fleet_id': fleetA.id, 'crossings': [],
+                                                                      'borders': {}, 'off_map': []}
+    partner = link(5, 'https://partner.test/', push=True, localOrg=org(101), remoteOrg=org(9, 'Partner'),
+                   remoteUuid='20000000-0000-4000-8000-000000000009')
+    serverModel.savePartialInfos(servers[101], {'connectedServers': [
+        link(102, url(102), push=True, localOrg=org(101), remoteOrg=org(102), remoteUuid=instance(102)), partner]})
+    answer = api(user, 'get', f'/fleets/{fleetA.id}/boundary')
+    assert answer.status_code == 200
+    [crossing] = answer.json['crossings']
+    assert crossing['mechanism'] == f'push:{servers[101].id}:5' and crossing['direction'] == 'out'
+    assert crossing['inside'] == key(servers[101]) and crossing['filter']['state'] == 'open'
+    assert crossing['sharing_groups']['held'] == 1 and crossing['distributions']['3'] == 'yes'
+    assert list(answer.json['borders']) == [key(servers[101])]
 
 
 # Layout

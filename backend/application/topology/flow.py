@@ -21,7 +21,7 @@ from typing import Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
 
 from application.models.flowConfig import normaliseUrl
 from application.topology.graph import EXTERNAL, SERVER_KINDS, Graph, Link, Mechanism, Node, Org, Rules, \
-    SharingGroup, SyncUser, tagKey
+    ServerConfig, SharingGroup, SyncUser, tagKey
 
 DISTRIBUTIONS = {0: 'Your organisation only', 1: 'This community only', 2: 'Connected communities',
                  3: 'All communities', 4: 'Sharing group'}
@@ -119,6 +119,34 @@ def quoted(values: Iterable[str]) -> str:
 
 def orgLabel(graph: Graph, org: Org) -> str:
     return org.name or graph.orgName(org.uuid) or org.uuid or 'an unknown organisation'
+
+
+# MISP's rules about a link, shared with the boundary (`boundary.py`)
+
+def pushesLowDistributions(config: Optional[ServerConfig], link: Link) -> bool:
+    """P5: "Your organisation only" and "This community only" events are pushed only over an internal link whose remote
+    organisation is the host organisation"""
+    hostOrgId = config.hostOrgId if config is not None else None
+    return link.internal and hostOrgId is not None and hostOrgId == link.remoteOrgId
+
+
+def groupListsLink(group: SharingGroup, link: Link) -> bool:
+    """P6, the server part: a roaming group, an internal link, or a link the group lists"""
+    return group.roaming or link.internal or link.id in group.servers
+
+
+def groupHasRemoteOrg(group: SharingGroup, link: Link) -> Optional[bool]:
+    """P6, the organisation part (required even with `all_orgs`); None when the remote organisation is unknown"""
+    return None if link.remoteOrg.uuid is None else link.remoteOrg.uuid in group.members
+
+
+def keptOnPull(config: Optional[ServerConfig], link: Link) -> Optional[bool]:
+    """L5: a pulled event keeps "This community only" / "Connected communities" only over an internal link of the host
+    organisation, with a remote user allowed to sync internally. None when that permission is unknown"""
+    hostOrgId = config.hostOrgId if config is not None else None
+    if hostOrgId is None or not link.internal or hostOrgId != link.orgId:
+        return False
+    return link.remoteUser.syncInternal
 
 
 # Checks shared by the hops
@@ -382,8 +410,7 @@ def pushHop(graph: Graph, mechanism: Mechanism, copy: Copy, query: EventQuery) -
             check.note('delayed', f'The prio queue of {source.label} is backlogged: the push is delayed')
     distribution = copy.distribution
     if distribution < 2:
-        internal = link.internal and config.hostOrgId is not None and config.hostOrgId == link.remoteOrgId
-        if not internal:
+        if not pushesLowDistributions(config, link):
             detail = '' if not link.internal else \
                 f' (the link is internal, but the remote organisation is not the host organisation of {source.label})'
             check.stop('distribution', f'"{DISTRIBUTIONS[distribution]}" events are not pushed to {name}{detail}')
@@ -392,11 +419,12 @@ def pushHop(graph: Graph, mechanism: Mechanism, copy: Copy, query: EventQuery) -
     if distribution == 4:
         group = groupFor(check, source, copy)
         if group is not None:
-            if not (group.roaming or link.internal or link.id in group.servers):
+            if not groupListsLink(group, link):
                 check.stop('sg_server', f'{name} is not in the server list of "{group.name}"')
-            if link.remoteOrg.uuid is None:
+            member = groupHasRemoteOrg(group, link)
+            if member is None:
                 check.maybe('remote_org_unknown', f'The remote organisation of {name} is unknown')
-            elif link.remoteOrg.uuid not in group.members:
+            elif not member:
                 check.stop('sg_org', f'The remote organisation of {name} ({orgLabel(graph, link.remoteOrg)}) is not in '
                                      f'"{group.name}"')
     if link.pushRules.typeFilters:
@@ -443,12 +471,11 @@ def downgradedOnPull(check: Check, target: Node, link: Link, copy: Copy) -> List
     internally"""
     if copy.distribution not in (1, 2):
         return [copy]
-    hostOrgId = target.config.hostOrgId if target.config is not None else None
-    internal = hostOrgId is not None and link.internal and hostOrgId == link.orgId
+    kept = keptOnPull(target.config, link)
     lower = copy._replace(distribution=copy.distribution - 1)
-    if internal and link.remoteUser.syncInternal is True:
+    if kept is True:
         return [copy]
-    if internal and link.remoteUser.syncInternal is None:
+    if kept is None:
         check.note('downgrade_unknown', f'Stored as "{DISTRIBUTIONS[lower.distribution]}", unless the remote user may '
                                         f'sync internally (unknown)')
         return [lower, copy._replace(certain=False)]
