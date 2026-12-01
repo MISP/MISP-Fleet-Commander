@@ -19,6 +19,7 @@
     "json-editor-vue": "^0.17.3",
     "jwt-decode": "^3.1.2",
     "moment": "^2.29.4",
+    "pivotick": "3.0.0",
     "socket.io-client": "^4.6.1",
     "vee-validate": "^3.2.5",
     "vue": "^2.6.14",

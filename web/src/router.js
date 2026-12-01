@@ -5,7 +5,6 @@ import TheLogin from "./views/login/TheLogin.vue"
 import Servers from "./views/servers/Servers.vue"
 import ServerView from "./views/servers/ServerView.vue"
 // import Connections from "./views/connections/Connections.vue"
-import StrategicView from "./views/strategicView/StrategicView.vue"
 import store from "./store/index"
 
 Vue.use(Router)

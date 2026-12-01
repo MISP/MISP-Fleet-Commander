@@ -1,0 +1,91 @@
+<template>
+    <section :class="['legend', { open }]" aria-label="Legend">
+        <button type="button" class="toggle" :aria-expanded="open ? 'true' : 'false'" @click="open = !open">
+            <i class="fas fa-list-ul" aria-hidden="true"></i>
+            <span>Legend</span>
+            <i :class="['fas', 'fa-chevron-down', 'chev', { flipped: open }]" aria-hidden="true"></i>
+        </button>
+        <div v-if="open" class="body">
+            <div v-for="group in groups" :key="group.title" class="group">
+                <div class="group-head">{{ group.title }}</div>
+                <div v-for="row in group.rows" :key="row.label" class="row">
+                    <svg class="swatch" width="34" height="16" viewBox="0 0 34 16" v-html="row.svg"></svg>
+                    <span>{{ row.label }}</span>
+                </div>
+            </div>
+            <div class="note">Arrow = direction of data flow.</div>
+        </div>
+    </section>
+</template>
+
+<script>
+import { COLORS } from "../map/mapModel"
+
+const C = COLORS
+
+// A flow swatch: a line with an arrow head, optionally dashed, optionally with the redundancy dot at the sender
+function flow(color, width, opacity, dashed, dot) {
+    const start = dot ? 9 : 2
+    return (dot ? `<circle cx="5" cy="8" r="3.4" fill="${C.degraded}" stroke="#fff" stroke-width="1"/>` : "")
+        + `<line x1="${start}" y1="8" x2="26" y2="8" stroke="${color}" stroke-width="${width}" opacity="${opacity}"`
+        + `${dashed ? ' stroke-dasharray="5 4"' : ""} stroke-linecap="round"/>`
+        + `<path d="M24,3.8 L32,8 L24,12.2 L26,8 Z" fill="${color}" opacity="${opacity}"/>`
+}
+
+function badge(color) {
+    return `<circle cx="17" cy="8" r="6" fill="#fff" stroke="${color}" stroke-width="3.2"/>`
+        + `<circle cx="24" cy="3" r="4.2" fill="${color}" stroke="#fff"/>`
+}
+
+// Static: the swatches only depend on the palette
+const GROUPS = [
+    {
+        title: "Servers",
+        rows: [
+            { label: "Managed server", svg: `<circle cx="17" cy="8" r="6" fill="${C.managedFill}" stroke="${C.indigo}" stroke-width="2.4"/>` },
+            { label: "Other fleet", svg: `<path d="M17,1.5 L22.6,4.75 L22.6,11.25 L17,14.5 L11.4,11.25 L11.4,4.75 Z" fill="${C.otherFleetFill}" stroke="${C.blue}" stroke-width="2.2" stroke-linejoin="round"/>` },
+            { label: "External server", svg: `<circle cx="17" cy="8" r="4" fill="${C.externalFill}" stroke="${C.grey}" stroke-width="1.5"/>` },
+            { label: "Org via sync user", svg: `<circle cx="17" cy="8" r="4.4" fill="#fff" stroke="${C.steel}" stroke-width="1.8" stroke-dasharray="2.2 2"/>` },
+            { label: "Won't forward", svg: badge(C.broken) },
+            { label: "Config may be outdated", svg: badge(C.degraded) },
+        ],
+    },
+    {
+        title: "Flows",
+        rows: [
+            { label: "Data gets through", svg: flow(C.steel, 1.6, 0.55, false, false) },
+            { label: "Degraded", svg: flow(C.degraded, 2.4, 1, false, false) },
+            { label: "Broken", svg: flow(C.broken, 3, 1, false, false) },
+            { label: "Untested or inferred", svg: flow(C.grey, 1.5, 0.9, true, false) },
+            { label: "No events or disabled", svg: flow(C.grey, 1, 0.35, false, false) },
+            { label: "Redundancy degraded", svg: flow(C.steel, 1.6, 0.55, false, true) },
+        ],
+    },
+]
+
+export default {
+    name: "PanelMapLegend",
+    data() {
+        return {
+            open: false,
+            groups: GROUPS,
+        }
+    },
+}
+</script>
+
+<style scoped>
+.legend { width: 132px; background: #fff; border: 1px solid #dfe1e2; border-radius: 6px; box-shadow: 0 1px 3px rgba(33, 45, 64, .12); font-size: 0.875rem; transition: width 180ms ease-out; overflow: hidden; }
+.legend.open { width: 236px; }
+.toggle { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; padding: 8px 12px; font-size: 0.8125rem; font-weight: 600; color: #003a5a; cursor: pointer; text-align: left; font-family: inherit; }
+.toggle:hover { background: var(--health-focus-bg, #f4f8fc); }
+.toggle:focus-visible { outline: 2px solid #30a1db; outline-offset: -2px; }
+.chev { margin-left: auto; font-size: .625rem; color: #6c757d; transition: transform 150ms; }
+.chev.flipped { transform: rotate(180deg); }
+.body { padding: 8px 12px 12px; border-top: 1px solid var(--health-rule, #e3e6ea); max-height: min(60vh, 420px); overflow-y: auto; }
+.group + .group { margin-top: 8px; }
+.group-head { font-size: 0.6875rem; text-transform: uppercase; letter-spacing: .05em; font-weight: 600; color: #6c757d; margin-bottom: 2px; }
+.row { display: flex; align-items: center; gap: 8px; height: 22px; font-size: 0.75rem; color: #343a40; }
+.swatch { flex: 0 0 auto; overflow: visible; }
+.note { margin-top: 8px; font-size: 0.6875rem; color: #6c757d; }
+</style>

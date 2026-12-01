@@ -4,12 +4,17 @@ import store from "@/store/index"
 // initial state
 const state = {
     isConnected: false,
+    // fleet id → when the backend last said that fleet's data-flow map changed (the Strategic View reloads it)
+    topologyChanged: {},
 }
 
 // getters
 const getters = {
     wsConnected: state => {
         return state.isConnected
+    },
+    topologyChangedAt: state => fleetID => {
+        return state.topologyChanged[fleetID] || 0
     },
 }
 
@@ -73,12 +78,20 @@ const actions = {
             payload.monitored_timestamp = fleetData.monitored_timestamp
         commit("fleets/setFleetTimestamps", payload, { root: true })
     },
+    SOCKET_TOPOLOGY_CHANGED({ commit }, payload) {
+        if (payload && payload.fleet_id !== undefined) {
+            commit("setTopologyChanged", payload.fleet_id)
+        }
+    },
 }
 
 // mutations
 const mutations = {
     setConnected: function (state, connectionState) {
         state.isConnected = connectionState;
+    },
+    setTopologyChanged(state, fleetID) {
+        Vue.set(state.topologyChanged, fleetID, Date.now())
     },
 }
 

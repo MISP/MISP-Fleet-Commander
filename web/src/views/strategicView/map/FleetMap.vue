@@ -1,0 +1,635 @@
+<template>
+    <div class="fleet-map">
+        <div ref="canvas" class="fleet-map-canvas"></div>
+        <transition name="fleet-map-fade">
+            <div v-if="busy" class="fleet-map-busy" role="status">
+                <i class="fas fa-circle-notch fa-spin mr-2" aria-hidden="true"></i>{{ busy }}
+            </div>
+        </transition>
+    </div>
+</template>
+
+<script>
+// The fleet's data-flow map, drawn by Pivotick. It opens at the saved layout (nothing simulated), or lays the map out
+// once and reports the positions to save; drags report the moved node. Selection and emphasis follow the props, a new
+// topology restyles in place. The parent owns the data, the selection and the saving.
+
+import "pivotick/dist/pivotick.css"
+import { Pivotick } from "pivotick"
+import { KIND_LABEL, LEVEL_LABEL, RING_LABEL, degrees, displayLabels, edgeVisual, indexTopology, neighbourhood, topologyDiff } from "./mapModel"
+import { completePositions, settleOutside } from "./layoutPlacement"
+import { edgeStyle, graphOptions, nodeStyle, rawEdge, rawGraph, rawNode } from "./pivotickAdapter"
+
+const HULL_RULE = {
+    kind: "custom",
+    id: "fleet-hull",
+    label: "Fleet",
+    minSize: 1,
+}
+const MAX_ZOOM = 1.6
+const MAX_FIT_ZOOM = 1.3     // fitting a small fleet doesn't blow it up; "Show on map" may go closer
+const MIN_ZOOM = 0.15
+const FIT_PADDING = 28
+const READY_FALLBACK_MS = 15000
+
+function round(value) {
+    return Math.round(value * 10) / 10
+}
+
+function el(tag, className, text) {
+    const element = document.createElement(tag)
+    if (className) {
+        element.className = className
+    }
+    if (text !== undefined) {
+        element.textContent = text
+    }
+    return element
+}
+
+export default {
+    name: "FleetMap",
+    props: {
+        topology: { type: Object, required: true },
+        // Saved node positions (node key → {x, y}); empty: the map is laid out once and the result reported
+        positions: { type: Object, default: () => ({}) },
+        selectedId: { type: String, default: null },
+        // A finding brought forward: {nodes: Set, edges: Set}; it wins over the selection's neighbourhood
+        focus: { type: Object, default: null },
+        hullLabel: { type: String, default: "" },
+        // Pixels of the canvas covered by floating controls: fitting and revealing keep clear of them
+        insets: { type: Object, default: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) },
+    },
+    data() {
+        return {
+            ready: false,
+            busy: "",
+        }
+    },
+    created() {
+        // Out of Vue's reactivity on purpose: Pivotick objects are large, mutable and not meant to be observed
+        this.graph = null
+        this.drawn = null
+        this.index = null
+        this.managedKeys = new Set()
+        this.labels = new Map()
+        this.readyTimer = null
+    },
+    mounted() {
+        this.build()
+    },
+    beforeDestroy() {
+        this.teardown()
+    },
+    watch: {
+        topology(next) {
+            if (this.ready) {
+                this.applyTopology(next)
+            }
+        },
+        selectedId() {
+            this.applySelection()
+        },
+        focus() {
+            this.applyEmphasis()
+        },
+    },
+    methods: {
+        build() {
+            const topology = this.topology
+            const saved = this.positions || {}
+            const hasSaved = Object.keys(saved).length > 0
+            const { positions, added } = hasSaved ? completePositions(saved, topology) : { positions: null, added: {} }
+            this.drawn = topology
+            this.index = indexTopology(topology)
+            this.labels = displayLabels(topology)
+            this.managedKeys = new Set(topology.nodes.filter((node) => node.kind === "managed").map((node) => node.key))
+            const options = graphOptions({
+                pinned: hasSaved,
+                callbacks: this.callbacks(),
+                tooltip: (element) => this.tooltip(element),
+                hullLabel: () => this.hullLabel,
+                managedKeys: this.managedKeys,
+            })
+            // The hull is added once the map is laid out: a group starts folded, and the layout must see its members
+            options.UI.simplify.rules = []
+            this.busy = hasSaved ? "" : "Laying out the map…"
+            this.graph = new Pivotick(this.$refs.canvas, rawGraph(topology, positions), options)
+            let done = false
+            const finish = () => {
+                if (done || !this.graph) {
+                    return
+                }
+                done = true
+                clearTimeout(this.readyTimer)
+                this.onReady(hasSaved, added)
+            }
+            this.graph.on("ready", finish)
+            this.readyTimer = setTimeout(finish, READY_FALLBACK_MS)
+        },
+        onReady(hasSaved, added) {
+            if (!hasSaved) {
+                // Laid out by Pivotick: the outside nodes move to the ring around the managed servers, then all is pinned
+                const settled = settleOutside(this.currentPositions(), this.drawn)
+                this.pinAll(settled)
+                this.$emit("positions", { positions: settled, replace: true })
+            } else if (Object.keys(added).length > 0) {
+                this.$emit("positions", { positions: added, replace: false })
+            }
+            this.addHull()
+            this.busy = ""
+            this.ready = true
+            this.$nextTick(() => {
+                this.fit(false)
+                this.trackZoom(this.transform().k)
+                if (this.topology !== this.drawn) {
+                    this.applyTopology(this.topology)
+                }
+                this.applySelection()
+                this.$emit("ready")
+            })
+        },
+        teardown() {
+            clearTimeout(this.readyTimer)
+            if (this.graph) {
+                try {
+                    this.graph.destroy()
+                } catch (error) {
+                    // A half-built graph may fail to tear down: the container is emptied anyway
+                }
+                this.graph = null
+            }
+            if (this.$refs.canvas) {
+                this.$refs.canvas.innerHTML = ""
+            }
+        },
+        callbacks() {
+            return {
+                onNodeClick: (event, node) => this.$emit("select", String(node.id)),
+                onEdgeClick: (event, edge) => this.$emit("select", String(edge.id)),
+                onCanvasClick: () => this.$emit("select", null),
+                onCanvasZoom: (event) => this.trackZoom(event && event.transform ? event.transform.k : null),
+                onNodeDragended: (event, node) => {
+                    if (Number.isFinite(node.x) && Number.isFinite(node.y)) {
+                        this.$emit("positions", { positions: { [node.id]: { x: round(node.x), y: round(node.y) } }, replace: false })
+                    }
+                },
+            }
+        },
+        // The zoom, for the CSS that keeps the hull's chip one size on screen whatever the zoom
+        trackZoom(k) {
+            const canvas = this.$refs.canvas
+            if (canvas && Number.isFinite(k) && k > 0) {
+                canvas.style.setProperty("--fleet-map-zoom", String(k))
+            }
+        },
+        // Hull around the managed servers: a Simplify group, opened as soon as it exists
+        addHull() {
+            const simplify = this.graph && this.graph.simplify
+            if (!simplify || this.managedKeys.size === 0) {
+                return
+            }
+            const managedKeys = this.managedKeys
+            simplify.setRules([Object.assign({}, HULL_RULE, {
+                partition: (view) => new Map(view.nodes.filter((node) => managedKeys.has(node.id)).map((node) => [node.id, "fleet"])),
+            })])
+            let groups = simplify.getGroups()
+            if (!groups.length) {
+                simplify.recompute()
+                groups = simplify.getGroups()
+            }
+            for (const group of groups) {
+                if (group.rule === HULL_RULE.id && !group.open) {
+                    simplify.open(group.id)
+                }
+            }
+        },
+        currentPositions() {
+            const positions = {}
+            for (const node of this.graph.getMutableNodes()) {
+                if (Number.isFinite(node.x) && Number.isFinite(node.y)) {
+                    positions[node.id] = { x: round(node.x), y: round(node.y) }
+                }
+            }
+            return positions
+        },
+        pinAll(positions) {
+            for (const node of this.graph.getMutableNodes()) {
+                const p = positions[node.id]
+                if (p) {
+                    node.x = p.x
+                    node.y = p.y
+                }
+                node.freeze()
+            }
+            this.graph.nextTick()
+        },
+
+        // ---- Live updates: restyle what changed, add and remove what came and went; nothing else moves
+        applyTopology(next) {
+            const graph = this.graph
+            if (!graph) {
+                return
+            }
+            const diff = topologyDiff(this.drawn, next)
+            this.drawn = next
+            this.index = indexTopology(next)
+            const counts = degrees(next)
+            const labels = displayLabels(next)
+            this.labels = labels
+            this.managedKeys.clear()
+            next.nodes.filter((node) => node.kind === "managed").forEach((node) => this.managedKeys.add(node.key))
+            let added = {}
+            if (diff.addedNodes.length) {
+                added = completePositions(this.currentPositions(), next).added
+            }
+            graph.batchChanges(() => {
+                for (const id of diff.removedEdges) {
+                    if (graph.getMutableEdge(id)) {
+                        graph.removeEdge(id)
+                    }
+                }
+                for (const key of diff.removedNodes) {
+                    if (graph.getMutableNode(key)) {
+                        graph.removeNode(key)
+                    }
+                }
+                for (const node of diff.addedNodes) {
+                    graph.addNode(rawNode(node, counts.get(node.key), added[node.key], labels.get(node.key)))
+                }
+                for (const edge of diff.addedEdges) {
+                    if (graph.getMutableNode(edge.from) && graph.getMutableNode(edge.to)) {
+                        graph.addEdge(rawEdge(edge))
+                    }
+                }
+                for (const node of diff.changedNodes) {
+                    const drawn = graph.getMutableNode(node.key)
+                    if (drawn) {
+                        drawn.setStyle(nodeStyle(node, counts.get(node.key), labels.get(node.key)))
+                    }
+                }
+                for (const edge of diff.changedEdges) {
+                    const drawn = graph.getMutableEdge(edge.id)
+                    if (drawn) {
+                        drawn.setStyle(edgeStyle(edge))
+                    }
+                }
+            })
+            graph.renderer.update(false)
+            if (Object.keys(added).length) {
+                this.$emit("positions", { positions: added, replace: false })
+            }
+            this.applySelection()
+        },
+
+        // ---- Selection and emphasis
+        element(id) {
+            if (!this.graph || !id) {
+                return null
+            }
+            return this.graph.getMutableNode(id) || this.graph.getMutableEdge(id) || null
+        },
+        applySelection() {
+            if (!this.ready || !this.graph) {
+                return
+            }
+            const element = this.element(this.selectedId)
+            if (element) {
+                this.graph.selectElement(element)
+            } else {
+                this.graph.deselectAll()
+            }
+            this.applyEmphasis()
+        },
+        applyEmphasis() {
+            if (!this.ready || !this.graph) {
+                return
+            }
+            const focus = this.focus || (this.selectedId ? neighbourhood(this.drawn, this.selectedId, this.index) : null)
+            if (!focus || (focus.nodes.size === 0 && focus.edges.size === 0)) {
+                this.graph.clearEmphasis()
+                return
+            }
+            const elements = [...focus.nodes].map((key) => this.graph.getMutableNode(key))
+                .concat([...focus.edges].map((id) => this.graph.getMutableEdge(id)))
+                .filter(Boolean)
+            this.graph.emphasiseElements(elements)
+        },
+
+        // ---- Camera
+        canvasSize() {
+            const canvas = this.$refs.canvas
+            return { width: canvas ? canvas.clientWidth : 0, height: canvas ? canvas.clientHeight : 0 }
+        },
+        area() {
+            const { width, height } = this.canvasSize()
+            const inset = Object.assign({ top: 0, right: 0, bottom: 0, left: 0 }, this.insets)
+            return { width, height, inset, w: Math.max(1, width - inset.left - inset.right), h: Math.max(1, height - inset.top - inset.bottom) }
+        },
+        // The viewport centre that puts graph point (x, y) in the middle of the uncovered area at `scale`
+        aim(x, y, scale, animate) {
+            const { inset } = this.area()
+            this.graph.renderer.setViewport({
+                x: x - (inset.left - inset.right) / 2 / scale,
+                y: y - (inset.top - inset.bottom) / 2 / scale,
+                scale,
+                animate,
+            })
+        },
+        transform() {
+            const renderer = this.graph && this.graph.renderer
+            return renderer && renderer.getZoomTransform ? renderer.getZoomTransform() : { k: 1, x: 0, y: 0 }
+        },
+        bounds(keys) {
+            let x0 = Infinity
+            let y0 = Infinity
+            let x1 = -Infinity
+            let y1 = -Infinity
+            for (const node of this.graph.getMutableNodes()) {
+                if ((keys && !keys.has(node.id)) || !Number.isFinite(node.x) || !Number.isFinite(node.y)) {
+                    continue
+                }
+                x0 = Math.min(x0, node.x - 24)
+                x1 = Math.max(x1, node.x + 24)
+                y0 = Math.min(y0, node.y - 24)
+                y1 = Math.max(y1, node.y + 36)
+            }
+            return Number.isFinite(x0) ? { x0, y0, x1, y1 } : null
+        },
+        fit(animate = true) {
+            if (!this.graph) {
+                return
+            }
+            const box = this.bounds(null)
+            const { w, h } = this.area()
+            if (!box) {
+                return
+            }
+            const scale = Math.min(MAX_FIT_ZOOM, Math.max(MIN_ZOOM,
+                Math.min((w - 2 * FIT_PADDING) / (box.x1 - box.x0), (h - 2 * FIT_PADDING) / (box.y1 - box.y0))))
+            this.aim((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2, scale, animate)
+        },
+        zoomBy(factor) {
+            if (!this.graph) {
+                return
+            }
+            const t = this.transform()
+            const { width, height } = this.canvasSize()
+            const scale = Math.min(MAX_ZOOM * 1.5, Math.max(MIN_ZOOM, t.k * factor))
+            this.graph.renderer.setViewport({ x: (width / 2 - t.x) / t.k, y: (height / 2 - t.y) / t.k, scale, animate: true })
+        },
+        endsOf(id) {
+            const edge = this.index && this.index.edges.get(id)
+            return edge ? new Set([edge.from, edge.to]) : new Set([id])
+        },
+        // Is every point of `box` in the uncovered part of the canvas?
+        visible(box) {
+            const t = this.transform()
+            const { width, height, inset } = this.area()
+            const sx0 = box.x0 * t.k + t.x
+            const sx1 = box.x1 * t.k + t.x
+            const sy0 = box.y0 * t.k + t.y
+            const sy1 = box.y1 * t.k + t.y
+            return sx0 >= inset.left && sx1 <= width - inset.right && sy0 >= inset.top && sy1 <= height - inset.bottom
+        },
+        // Moves the camera only when the node (or both ends of the edge) is not in view
+        reveal(id) {
+            this.revealKeys(this.endsOf(id))
+        },
+        // Same, for a set of nodes (a finding's servers)
+        revealKeys(keys) {
+            if (!this.ready || !keys || keys.size === 0) {
+                return
+            }
+            const box = this.bounds(keys)
+            if (!box || this.visible(box)) {
+                return
+            }
+            const { w, h } = this.area()
+            const t = this.transform()
+            const fits = Math.min((w - 2 * FIT_PADDING) / (box.x1 - box.x0), (h - 2 * FIT_PADDING) / (box.y1 - box.y0))
+            const scale = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.min(Math.max(t.k, 0.6), fits)))
+            this.aim((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2, scale, true)
+        },
+        // "Show on map": always centres it, zoomed in
+        locate(id) {
+            if (!this.ready) {
+                return
+            }
+            const box = this.bounds(this.endsOf(id))
+            if (!box) {
+                return
+            }
+            const { w, h } = this.area()
+            const fits = Math.min((w - 2 * FIT_PADDING) / (box.x1 - box.x0), (h - 2 * FIT_PADDING) / (box.y1 - box.y0))
+            const scale = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.min(fits, Math.max(this.transform().k, 1.2))))
+            this.aim((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2, scale, true)
+        },
+        // Lays the whole map out again; reports every position (they replace the saved layout)
+        async rearrange() {
+            if (!this.ready || !this.graph) {
+                return
+            }
+            this.busy = "Re-arranging…"
+            this.graph.clearEmphasis()
+            try {
+                for (const node of this.graph.getMutableNodes()) {
+                    node.unfreeze()
+                }
+                await this.graph.simulation.changeLayout("force", { warmupTicks: "auto" })
+                const settled = settleOutside(this.currentPositions(), this.drawn)
+                this.pinAll(settled)
+                this.$emit("positions", { positions: settled, replace: true })
+                this.fit(true)
+            } finally {
+                this.busy = ""
+                this.applyEmphasis()
+            }
+        },
+
+        // ---- Tooltip: a few facts; the side column has the rest
+        tooltip(element) {
+            const id = element && element.id !== undefined ? String(element.id) : null
+            const index = this.index
+            if (!id || !index) {
+                return null
+            }
+            const box = el("div", "fleet-map-tip")
+            const node = index.nodes.get(id)
+            if (node) {
+                box.appendChild(el("div", "fleet-map-tip-title", (this.labels && this.labels.get(id)) || node.label))
+                const kind = node.kind === "other_fleet" && node.fleet_name ? `${KIND_LABEL[node.kind]} · ${node.fleet_name}` : KIND_LABEL[node.kind]
+                box.appendChild(el("div", "fleet-map-tip-sub", kind))
+                if (node.kind === "managed" && node.ring && node.ring !== "ok") {
+                    box.appendChild(el("div", `fleet-map-tip-state fleet-map-tip-${node.ring}`, RING_LABEL[node.ring]))
+                }
+                const edges = index.edgesOf.get(id) || []
+                const out = edges.filter((edge) => edge.from === id && edge.events).length
+                const incoming = edges.filter((edge) => edge.to === id && edge.events).length
+                box.appendChild(el("div", "fleet-map-tip-sub", `Sends to ${out} · receives from ${incoming}`))
+                return box
+            }
+            const edge = index.edges.get(id)
+            if (!edge) {
+                return null
+            }
+            const from = index.nodes.get(edge.from)
+            const to = index.nodes.get(edge.to)
+            const name = (key, node) => (this.labels && this.labels.get(key)) || (node ? node.label : key)
+            box.appendChild(el("div", "fleet-map-tip-title", `${name(edge.from, from)} → ${name(edge.to, to)}`))
+            const level = el("div", "fleet-map-tip-sub")
+            const dot = el("span", "fleet-map-tip-dot")
+            dot.style.background = edgeVisual(edge).color
+            level.appendChild(dot)
+            level.appendChild(document.createTextNode(edge.events ? LEVEL_LABEL[edge.level] || edge.level : "Carries no events"))
+            box.appendChild(level)
+            const count = (edge.mechanisms || []).length
+            box.appendChild(el("div", "fleet-map-tip-sub", `${count} mechanism${count === 1 ? "" : "s"}${edge.redundancy_degraded ? " · redundancy degraded" : ""}`))
+            return box
+        },
+    },
+}
+</script>
+
+<style scoped>
+.fleet-map {
+    position: relative;
+    width: 100%;
+    height: 100%;
+}
+
+.fleet-map-canvas {
+    position: absolute;
+    inset: 0;
+}
+
+.fleet-map-busy {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    padding: 8px 14px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.94);
+    box-shadow: 0 2px 10px rgba(33, 45, 64, 0.12);
+    color: #003a5a;
+    font-size: 0.875rem;
+    pointer-events: none;
+}
+
+.fleet-map-fade-enter-active,
+.fleet-map-fade-leave-active {
+    transition: opacity 180ms;
+}
+
+.fleet-map-fade-enter,
+.fleet-map-fade-leave-to {
+    opacity: 0;
+}
+</style>
+
+<style>
+/* Pivotick draws outside Vue's scope. It defines its theme variables on its own `.pivotick` element, so they are
+   overridden there, with a selector that outranks its theme rules: MFC's logo colours, no grid, no pulsing */
+.fleet-map .fleet-map-canvas .pivotick {
+    --pvt-bg: #f8f9fb;
+    --pvt-graph-grid-color: transparent;
+    --pvt-font-family: inherit;
+    --pvt-theme-primary: #30a1db;
+    --pvt-selection-color: #30a1db;
+    --pvt-selection-stroke-color: #30a1db;
+    --pvt-node-text-color: #003a5a;
+    --pvt-node-selected-color: #30a1db;
+    --pvt-node-selected-stroke: #30a1db;
+    --pvt-node-selected-stroke-width: 3;
+    --pvt-node-selected-filter: drop-shadow(0 0 4px rgba(48, 161, 219, 0.9));
+    --pvt-node-selected-animation: none;
+    --pvt-node-selected-big-animation: none;
+    --pvt-edge-selected-stroke: #30a1db;
+    --pvt-edge-selected-stroke-width: 4;
+    --pvt-edge-selected-stroke-opacity: 0.9;
+    --pvt-edge-label-color: #003a5a;
+    --pvt-edge-label-bg: rgba(255, 255, 255, 0.82);
+    --pvt-group-color: #30a1db;
+    --pvt-chrome-bg: #ffffff;
+    --pvt-chrome-border: #dfe1e2;
+    --pvt-chrome-shadow: 0 1px 2px rgba(33, 45, 64, 0.06), 0 4px 12px rgba(33, 45, 64, 0.08);
+    width: 100%;
+    height: 100%;
+    font-family: inherit;
+}
+
+/* Node labels: navy text on a light pill below the node, not the edge-label grey */
+.fleet-map .fleet-map-canvas .pvt-node-label {
+    fill: #003a5a;
+    font-weight: 500;
+}
+
+.fleet-map .fleet-map-canvas .pvt-node-label-group rect {
+    fill: rgba(248, 249, 251, 0.85);
+}
+
+/* The fleet's hull: a light chip with its name; no ×, which would fold the whole fleet into one dot */
+.fleet-map .fleet-map-canvas .pvt-group-chips .pvt-group-chip {
+    height: 20px;
+    padding: 0 7px 0 0;
+    background: rgba(255, 255, 255, 0.9);
+    color: #1d71b8;
+    border: 1px solid rgba(48, 161, 219, 0.45);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+.fleet-map .fleet-map-canvas .pvt-group-chips .pvt-group-chip-shell {
+    transform: scale(calc(1 / var(--fleet-map-zoom, 1)));
+    transform-origin: center;
+}
+
+.fleet-map .fleet-map-canvas .pvt-group-chips .pvt-group-chip-label {
+    padding-left: 7px;
+}
+
+.fleet-map .fleet-map-canvas .pvt-group-chips .pvt-group-chip-close {
+    display: none;
+}
+
+.fleet-map .fleet-map-canvas .pvt-group-outlines .pvt-group-outline {
+    opacity: 0.1;
+}
+
+.fleet-map-tip {
+    max-width: 260px;
+    font-size: 0.8rem;
+    line-height: 1.35;
+}
+
+.fleet-map-tip-title {
+    font-weight: 600;
+    color: #003a5a;
+}
+
+.fleet-map-tip-sub {
+    color: #616263;
+}
+
+.fleet-map-tip-state {
+    font-weight: 600;
+}
+
+.fleet-map-tip-wont_forward {
+    color: #b52a37;
+}
+
+.fleet-map-tip-config_outdated {
+    color: #9a6b00;
+}
+
+.fleet-map-tip-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: 6px;
+}
+</style>
