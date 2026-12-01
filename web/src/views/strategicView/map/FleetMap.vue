@@ -16,9 +16,10 @@
 
 import "pivotick/dist/pivotick.css"
 import { Pivotick } from "pivotick"
-import { KIND_LABEL, LEVEL_LABEL, RING_LABEL, degrees, displayLabels, edgeVisual, indexTopology, neighbourhood, topologyDiff } from "./mapModel"
+import { KIND_LABEL, LEVEL_LABEL, RING_LABEL, degrees, displayLabels, edgeSignature, edgeVisual, indexTopology, neighbourhood, nodeSignature, topologyDiff } from "./mapModel"
+import { EDGE_STATE_LABEL, STATUS_LABEL, flowEdgeSignature, flowEdgeVisual, flowNodeSignature } from "./flowModel"
 import { completePositions, settleOutside } from "./layoutPlacement"
-import { edgeStyle, graphOptions, nodeStyle, rawEdge, rawGraph, rawNode } from "./pivotickAdapter"
+import { edgeStyle, flowEdgeStyle, flowNodeStyle, graphOptions, nodeStyle, rawEdge, rawGraph, rawNode } from "./pivotickAdapter"
 
 const HULL_RULE = {
     kind: "custom",
@@ -54,8 +55,10 @@ export default {
         // Saved node positions (node key → {x, y}); empty: the map is laid out once and the result reported
         positions: { type: Object, default: () => ({}) },
         selectedId: { type: String, default: null },
-        // A finding brought forward: {nodes: Set, edges: Set}; it wins over the selection's neighbourhood
+        // What stays bright: {nodes: Set, edges: Set} (a finding, a flow); it wins over the selection's neighbourhood
         focus: { type: Object, default: null },
+        // A flow drawn over the map (flowModel's analyseFlow): {status: Map, edgeStates: Map, nodes}; null = base map
+        overlay: { type: Object, default: null },
         hullLabel: { type: String, default: "" },
         // Pixels of the canvas covered by floating controls: fitting and revealing keep clear of them
         insets: { type: Object, default: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) },
@@ -74,6 +77,8 @@ export default {
         this.managedKeys = new Set()
         this.labels = new Map()
         this.readyTimer = null
+        // Node key / edge id → signature of the look it is drawn with: a restyle touches only what changes
+        this.styled = new Map()
     },
     mounted() {
         this.build()
@@ -92,6 +97,12 @@ export default {
         },
         focus() {
             this.applyEmphasis()
+        },
+        overlay() {
+            if (this.ready) {
+                this.restyle()
+                this.graph.renderer.update(false)
+            }
         },
     },
     methods: {
@@ -115,6 +126,7 @@ export default {
             options.UI.simplify.rules = []
             this.busy = hasSaved ? "" : "Laying out the map…"
             this.graph = new Pivotick(this.$refs.canvas, rawGraph(topology, positions), options)
+            this.styled = this.baseSignatures(topology)
             let done = false
             const finish = () => {
                 if (done || !this.graph) {
@@ -144,6 +156,9 @@ export default {
                 this.trackZoom(this.transform().k)
                 if (this.topology !== this.drawn) {
                     this.applyTopology(this.topology)
+                } else if (this.overlay) {
+                    this.restyle()
+                    this.graph.renderer.update(false)
                 }
                 this.applySelection()
                 this.$emit("ready")
@@ -254,32 +269,82 @@ export default {
                         graph.removeNode(key)
                     }
                 }
+                for (const key of diff.removedNodes) {
+                    this.styled.delete(key)
+                }
+                for (const id of diff.removedEdges) {
+                    this.styled.delete(id)
+                }
                 for (const node of diff.addedNodes) {
                     graph.addNode(rawNode(node, counts.get(node.key), added[node.key], labels.get(node.key)))
+                    this.styled.set(node.key, nodeSignature(node, counts.get(node.key), labels.get(node.key)))
                 }
                 for (const edge of diff.addedEdges) {
                     if (graph.getMutableNode(edge.from) && graph.getMutableNode(edge.to)) {
                         graph.addEdge(rawEdge(edge))
+                        this.styled.set(edge.id, edgeSignature(edge))
                     }
                 }
-                for (const node of diff.changedNodes) {
-                    const drawn = graph.getMutableNode(node.key)
-                    if (drawn) {
-                        drawn.setStyle(nodeStyle(node, counts.get(node.key), labels.get(node.key)))
-                    }
-                }
-                for (const edge of diff.changedEdges) {
-                    const drawn = graph.getMutableEdge(edge.id)
-                    if (drawn) {
-                        drawn.setStyle(edgeStyle(edge))
-                    }
-                }
+                // Changed looks, and the flow's looks for what was just added
+                this.restyle()
             })
             graph.renderer.update(false)
             if (Object.keys(added).length) {
                 this.$emit("positions", { positions: added, replace: false })
             }
             this.applySelection()
+        },
+
+        // ---- Looks: the base map, or the flow drawn over it
+        baseSignatures(topology) {
+            const counts = degrees(topology)
+            const labels = displayLabels(topology)
+            const styled = new Map()
+            for (const node of topology.nodes) {
+                styled.set(node.key, nodeSignature(node, counts.get(node.key), labels.get(node.key)))
+            }
+            for (const edge of topology.edges) {
+                styled.set(edge.id, edgeSignature(edge))
+            }
+            return styled
+        },
+        // Gives every node and edge the look it should have now; sets only those whose look changes (the caller
+        // repaints)
+        restyle() {
+            const graph = this.graph
+            const topology = this.drawn
+            if (!graph || !topology) {
+                return
+            }
+            const overlay = this.overlay
+            const counts = degrees(topology)
+            const labels = this.labels
+            for (const node of topology.nodes) {
+                const degree = counts.get(node.key)
+                const label = labels.get(node.key)
+                const state = overlay ? overlay.status.get(node.key) || "unreached" : null
+                const signature = overlay ? flowNodeSignature(node, degree, label, state) : nodeSignature(node, degree, label)
+                if (this.styled.get(node.key) === signature) {
+                    continue
+                }
+                const drawn = graph.getMutableNode(node.key)
+                if (drawn) {
+                    drawn.setStyle(overlay ? flowNodeStyle(node, degree, label, state) : nodeStyle(node, degree, label))
+                    this.styled.set(node.key, signature)
+                }
+            }
+            for (const edge of topology.edges) {
+                const state = overlay ? overlay.edgeStates.get(edge.id) || "untouched" : null
+                const signature = overlay ? flowEdgeSignature(edge, state) : edgeSignature(edge)
+                if (this.styled.get(edge.id) === signature) {
+                    continue
+                }
+                const drawn = graph.getMutableEdge(edge.id)
+                if (drawn) {
+                    drawn.setStyle(overlay ? flowEdgeStyle(edge, state) : edgeStyle(edge))
+                    this.styled.set(edge.id, signature)
+                }
+            }
         },
 
         // ---- Selection and emphasis
@@ -463,6 +528,10 @@ export default {
                 if (node.kind === "managed" && node.ring && node.ring !== "ok") {
                     box.appendChild(el("div", `fleet-map-tip-state fleet-map-tip-${node.ring}`, RING_LABEL[node.ring]))
                 }
+                if (this.overlay) {
+                    box.appendChild(this.flowTipLine(id))
+                    return box
+                }
                 const edges = index.edgesOf.get(id) || []
                 const out = edges.filter((edge) => edge.from === id && edge.events).length
                 const incoming = edges.filter((edge) => edge.to === id && edge.events).length
@@ -477,6 +546,16 @@ export default {
             const to = index.nodes.get(edge.to)
             const name = (key, node) => (this.labels && this.labels.get(key)) || (node ? node.label : key)
             box.appendChild(el("div", "fleet-map-tip-title", `${name(edge.from, from)} → ${name(edge.to, to)}`))
+            if (this.overlay) {
+                const state = this.overlay.edgeStates.get(id) || "untouched"
+                const line = el("div", "fleet-map-tip-sub")
+                const mark = el("span", "fleet-map-tip-dot")
+                mark.style.background = flowEdgeVisual(edge, state).color
+                line.appendChild(mark)
+                line.appendChild(document.createTextNode(EDGE_STATE_LABEL[state]))
+                box.appendChild(line)
+                return box
+            }
             const level = el("div", "fleet-map-tip-sub")
             const dot = el("span", "fleet-map-tip-dot")
             dot.style.background = edgeVisual(edge).color
@@ -486,6 +565,17 @@ export default {
             const count = (edge.mechanisms || []).length
             box.appendChild(el("div", "fleet-map-tip-sub", `${count} mechanism${count === 1 ? "" : "s"}${edge.redundancy_degraded ? " · redundancy degraded" : ""}`))
             return box
+        },
+        // "Reached · 2 hops · at the next pull"
+        flowTipLine(key) {
+            const state = this.overlay.status.get(key) || "unreached"
+            const entry = (this.overlay.nodes && this.overlay.nodes[key]) || {}
+            const parts = [STATUS_LABEL[state]]
+            if ((state === "reached" || state === "maybe") && Number.isFinite(entry.hops)) {
+                parts.push(`${entry.hops} hop${entry.hops === 1 ? "" : "s"}`)
+                parts.push(entry.timing === "immediate" ? "immediately" : "at the next pull")
+            }
+            return el("div", `fleet-map-tip-state fleet-map-tip-flow-${state}`, parts.join(" · "))
         },
     },
 }
@@ -623,6 +713,23 @@ export default {
 
 .fleet-map-tip-config_outdated {
     color: #9a6b00;
+}
+
+.fleet-map-tip-flow-source,
+.fleet-map-tip-flow-reached {
+    color: #1d71b8;
+}
+
+.fleet-map-tip-flow-maybe {
+    color: #2c649d;
+}
+
+.fleet-map-tip-flow-cut_off {
+    color: #b52a37;
+}
+
+.fleet-map-tip-flow-unreached {
+    color: #616263;
 }
 
 .fleet-map-tip-dot {

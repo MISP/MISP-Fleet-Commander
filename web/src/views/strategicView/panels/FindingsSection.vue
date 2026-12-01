@@ -14,24 +14,42 @@
         </p>
 
         <div v-else class="list">
-            <button
-                v-for="finding in findings"
-                :key="finding.id"
-                type="button"
-                :class="['finding', { active: finding.id === activeId }]"
-                :aria-pressed="finding.id === activeId ? 'true' : 'false'"
-                @click="toggle(finding)"
-            >
-                <span :class="['finding-icon', finding.kind === 'cutoff' ? 'f-cut' : 'f-sg']">
-                    <i :class="['fas', finding.kind === 'cutoff' ? 'fa-unlink' : 'fa-user-slash']" aria-hidden="true"></i>
-                </span>
-                <span class="finding-body">
-                    <b>{{ finding.title }}</b>
-                    <small>{{ meta(finding) }}</small>
-                </span>
-                <span class="on-map"><i class="fas fa-eye" aria-hidden="true"></i> On map</span>
-                <i class="fas fa-chevron-right go" aria-hidden="true"></i>
-            </button>
+            <template v-for="finding in findings">
+                <button
+                    :key="finding.id"
+                    type="button"
+                    :class="['finding', { active: finding.id === activeId }]"
+                    :aria-pressed="finding.id === activeId ? 'true' : 'false'"
+                    @click="toggle(finding)"
+                >
+                    <span :class="['finding-icon', finding.kind === 'cutoff' ? 'f-cut' : 'f-sg']">
+                        <i :class="['fas', finding.kind === 'cutoff' ? 'fa-unlink' : 'fa-user-slash']" aria-hidden="true"></i>
+                    </span>
+                    <span class="finding-body">
+                        <b>{{ finding.title }}</b>
+                        <small>{{ meta(finding) }}</small>
+                    </span>
+                    <span class="on-map"><i class="fas fa-eye" aria-hidden="true"></i> On map</span>
+                    <i class="fas fa-chevron-right go" aria-hidden="true"></i>
+                </button>
+                <div v-if="finding.id === activeId && traces.length" :key="`${finding.id}:trace`" class="trace">
+                    <span class="trace-label"><i class="fas fa-route" aria-hidden="true"></i> Trace in Flow from</span>
+                    <button
+                        v-for="entry in shownTraces"
+                        :key="entry.source"
+                        type="button"
+                        class="trace-chip"
+                        :title="traceTitle(finding, entry)"
+                        @click="$emit('trace', entry.query)"
+                    >{{ label(entry.source) }}</button>
+                    <button
+                        v-if="traces.length > shownTraces.length"
+                        type="button"
+                        class="trace-more"
+                        @click="allTraces = true"
+                    >+{{ traces.length - shownTraces.length }}</button>
+                </div>
+            </template>
             <div v-if="activeId" class="foot">
                 <span class="foot-on">Highlighted on the map</span>
                 <button type="button" class="clear" @click="$emit('focus', null)">Clear highlight</button>
@@ -42,8 +60,11 @@
 
 <script>
 import { allFindings, indexTopology } from "../map/mapModel"
-import { findingMeta } from "./panelHelpers"
+import { DISTRIBUTION_LABEL, findingQueries } from "../map/flowModel"
+import { findingMeta, nodeLabel } from "./panelHelpers"
 import { agoLabel } from "@/helpers/linkHealth"
+
+const TRACE_LIMIT = 3
 
 export default {
     name: "PanelFindingsSection",
@@ -57,6 +78,11 @@ export default {
             default: null,
         },
     },
+    data() {
+        return {
+            allTraces: false,
+        }
+    },
     computed: {
         findings() {
             return allFindings(this.topology)
@@ -64,10 +90,35 @@ export default {
         index() {
             return indexTopology(this.topology)
         },
+        activeFinding() {
+            return this.findings.find((finding) => finding.id === this.activeId) || null
+        },
+        // The Flow queries the active finding opens, from servers still on the map
+        traces() {
+            return findingQueries(this.activeFinding).filter((entry) => this.index.nodes.has(entry.source))
+        },
+        shownTraces() {
+            return this.allTraces ? this.traces : this.traces.slice(0, TRACE_LIMIT)
+        },
+    },
+    watch: {
+        activeId() {
+            this.allTraces = false
+        },
     },
     methods: {
         meta(finding) {
             return findingMeta(this.index, finding, (since) => agoLabel(since, Date.now()).replace(/ ago$/, ""))
+        },
+        label(key) {
+            return nodeLabel(this.index, key)
+        },
+        traceTitle(finding, entry) {
+            const query = entry.query
+            const what = query.distribution === 4
+                ? `an event in "${(finding.sharing_group && finding.sharing_group.name) || "the sharing group"}"`
+                : `an "${DISTRIBUTION_LABEL[query.distribution]}" event`
+            return `Where ${what} published on ${this.label(entry.source)} goes, ${query.mode === "config" ? "with every link working" : "with links as they are now"}`
         },
         toggle(finding) {
             this.$emit("focus", finding.id === this.activeId ? null : finding.id)
@@ -102,6 +153,14 @@ export default {
 .on-map { display: none; align-items: center; gap: 4px; font-size: .6875rem; font-weight: 600; color: #1d71b8; white-space: nowrap; }
 .finding.active .on-map { display: inline-flex; }
 .finding.active .go { display: none; }
+.trace { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 8px 16px 10px 56px; background: var(--health-selected-bg, #e8f1f9); box-shadow: inset 3px 0 0 #1d71b8; border-bottom: 1px solid var(--health-rule, #e3e6ea); }
+.trace-label { font-size: .6875rem; font-weight: 600; color: #2c649d; margin-right: 2px; white-space: nowrap; }
+.trace-label i { margin-right: 3px; }
+.trace-chip { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid #b9d3ea; border-radius: 10px; background: #fff; color: #1d71b8; padding: 1px 9px; font-size: .75rem; font-weight: 600; cursor: pointer; transition: background 150ms, border-color 150ms; }
+.trace-chip:hover { background: #1d71b8; border-color: #1d71b8; color: #fff; }
+.trace-chip:focus-visible, .trace-more:focus-visible { outline: 2px solid #30a1db; outline-offset: 1px; }
+.trace-more { border: 0; background: transparent; color: #1d71b8; font-size: .75rem; font-weight: 600; padding: 1px 4px; cursor: pointer; }
+.trace-more:hover { text-decoration: underline; }
 .foot { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 16px; font-size: .6875rem; color: #2c649d; }
 .clear { margin-left: auto; border: 0; background: transparent; color: #1d71b8; padding: 0; font-size: .6875rem; cursor: pointer; }
 .clear:hover { text-decoration: underline; }

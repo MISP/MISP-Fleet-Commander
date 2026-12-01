@@ -13,13 +13,14 @@
                     <span>{{ row.label }}</span>
                 </div>
             </div>
-            <div class="note">Arrow = direction of data flow.</div>
+            <div class="note">{{ lens === "flow" ? "Bar = the event stops before this server." : "Arrow = direction of data flow." }}</div>
         </div>
     </section>
 </template>
 
 <script>
 import { COLORS } from "../map/mapModel"
+import { FLOW_COLORS as F } from "../map/flowModel"
 
 const C = COLORS
 
@@ -63,13 +64,57 @@ const GROUPS = [
     },
 ]
 
+function node(fill, ring, width, opacity, extra) {
+    return `<circle cx="17" cy="8" r="6" fill="${fill}" stroke="${ring}" stroke-width="${width}" opacity="${opacity}"/>${extra || ""}`
+}
+
+// A flow ending in a bar across the line instead of an arrow head
+function stop(color, width) {
+    return `<line x1="2" y1="8" x2="27" y2="8" stroke="${color}" stroke-width="${width}" stroke-linecap="round"/>`
+        + `<line x1="29" y1="3" x2="29" y2="13" stroke="${color}" stroke-width="2.6" stroke-linecap="round"/>`
+}
+
+const FLOW_GROUPS = [
+    {
+        title: "Servers in this flow",
+        rows: [
+            { label: "Published here", svg: node(F.source, F.sourceRing, 2.6, 1) },
+            { label: "Reached", svg: node(F.reachedFill, F.reached, 2.4, 1) },
+            { label: "May be reached", svg: node("#fff", F.maybe, 2.2, 1, `<circle cx="24" cy="3" r="4.2" fill="${F.maybe}" stroke="#fff"/><text x="24" y="5.2" text-anchor="middle" font-size="6" font-weight="700" fill="#fff">?</text>`) },
+            { label: "Cut off now", svg: node(F.cutOffFill, F.cutOff, 2.4, 1) },
+            { label: "Not reached", svg: node("#fff", C.indigo, 2.2, 0.45) },
+        ],
+    },
+    {
+        title: "Edges in this flow",
+        rows: [
+            { label: "Carries the event", svg: flow(F.reached, 2.4, 1, false, false) },
+            { label: "May carry it", svg: flow(F.maybe, 2, 1, true, false) },
+            { label: "Stopped by link health", svg: stop(F.cutOff, 2.6) },
+            { label: "Stopped by a rule", svg: stop(F.stopRule, 1.8) },
+            { label: "Would carry with links working", svg: flow(F.cutOff, 1.6, 0.55, true, false) },
+            { label: "Not the event's way", svg: flow(C.grey, 1, 0.4, false, false) },
+        ],
+    },
+]
+
 export default {
     name: "PanelMapLegend",
+    props: {
+        lens: {
+            type: String,
+            default: "map",
+        },
+    },
     data() {
         return {
             open: false,
-            groups: GROUPS,
         }
+    },
+    computed: {
+        groups() {
+            return this.lens === "flow" ? FLOW_GROUPS : GROUPS
+        },
     },
 }
 </script>

@@ -2,11 +2,21 @@
 // with. Kept free of Vue and of the Pivotick module itself so it can be tested on its own.
 
 import { COLORS, degrees, displayLabels, edgeVisual, nodeVisual } from "./mapModel"
+import { flowEdgeVisual, flowNodeVisual } from "./flowModel"
 
 export const REDUNDANCY_MARKER = "mfcRedundancy"
+export const STOP_MARKER = "mfcStop"
 
 export function nodeStyle(node, degree, label) {
-    const visual = nodeVisual(node, degree, label)
+    return nodeStyleOf(nodeVisual(node, degree, label))
+}
+
+// The same node in a flow (`state`: source, reached, maybe, cut_off, unreached)
+export function flowNodeStyle(node, degree, label, state) {
+    return nodeStyleOf(flowNodeVisual(node, degree, label, state))
+}
+
+function nodeStyleOf(visual) {
     const style = {
         shape: visual.shape,
         size: visual.radius,
@@ -21,18 +31,34 @@ export function nodeStyle(node, degree, label) {
         badges: [],
     }
     if (visual.badge) {
-        style.badges = [{
+        style.badges.push({
             position: "ne",
             color: visual.badge.color,
             iconClass: visual.badge.icon,
             title: visual.badge.title,
-        }]
+        })
+    }
+    if (visual.flowBadge) {
+        style.badges.push({
+            position: "nw",
+            color: visual.flowBadge.color,
+            iconClass: visual.flowBadge.icon,
+            title: visual.flowBadge.title,
+        })
     }
     return style
 }
 
 export function edgeStyle(edge) {
-    const visual = edgeVisual(edge)
+    return edgeStyleOf(edgeVisual(edge))
+}
+
+// The same edge in a flow (`state`: see flowModel's EDGE_STATE_LABEL)
+export function flowEdgeStyle(edge, state) {
+    return edgeStyleOf(flowEdgeVisual(edge, state))
+}
+
+function edgeStyleOf(visual) {
     const style = {
         strokeColor: visual.color,
         strokeWidth: visual.width,
@@ -40,7 +66,7 @@ export function edgeStyle(edge) {
         dashed: visual.dashed,
         animateDash: false,
         curveStyle: "bidirectional",
-        markerEnd: "arrow",
+        markerEnd: visual.marker === "stop" ? STOP_MARKER : "arrow",
     }
     // Pivotick merges styles: say explicitly that there is no start marker, so a live update can remove one
     style.markerStart = visual.redundancyMarker ? REDUNDANCY_MARKER : null
@@ -115,6 +141,17 @@ export function graphOptions({ pinned, callbacks, simulationCallbacks, tooltip, 
                     markerUnits: "userSpaceOnUse",
                     orient: 0,
                     fill: COLORS.degraded,
+                },
+                // A bar across the edge just before its receiver: the event stops here (no fill: it follows the edge)
+                [STOP_MARKER]: {
+                    pathD: "M0,-5.5L2.6,-5.5L2.6,5.5L0,5.5Z",
+                    viewBox: "0 -6 10 12",
+                    refX: 7,
+                    refY: 0,
+                    markerWidth: 11,
+                    markerHeight: 13,
+                    markerUnits: "userSpaceOnUse",
+                    orient: "auto",
                 },
             },
             groupOutline: () => hullLabel(),

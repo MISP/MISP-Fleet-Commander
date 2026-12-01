@@ -174,7 +174,16 @@
             <button type="button" class="btn btn-sm btn-outline-secondary" @click="$emit('locate', node.key)">
                 <i class="fas fa-crosshairs" aria-hidden="true"></i> Show on map
             </button>
-            <router-link v-if="node.kind === 'managed'" class="btn btn-sm btn-outline-primary" :to="serverRoute">Open server page</router-link>
+            <router-link v-if="node.kind === 'managed'" class="btn btn-sm btn-outline-primary" :to="serverRoute">Server page</router-link>
+            <button
+                v-if="node.kind === 'managed' && traceable"
+                type="button"
+                class="btn btn-sm btn-primary trace"
+                title="Where an event published on this server would go"
+                @click="$emit('trace', node.key)"
+            >
+                <i class="fas fa-route" aria-hidden="true"></i> Trace an event
+            </button>
         </div>
     </section>
 </template>
@@ -198,6 +207,11 @@ export default {
         nodeKey: {
             type: String,
             default: null,
+        },
+        // Offers to trace an event from this server (not when it is the source of the flow shown)
+        traceable: {
+            type: Boolean,
+            default: true,
         },
     },
     data() {
@@ -394,6 +408,7 @@ a.v:hover { text-decoration: underline; }
 .link { color: #1d71b8; font-size: 0.8125rem; white-space: nowrap; }
 .link i { font-size: .65rem; }
 
-.foot { display: flex; gap: 8px; padding: 8px 16px; border-top: 1px solid var(--health-rule, #e3e6ea); }
+.foot { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 16px; border-top: 1px solid var(--health-rule, #e3e6ea); }
 .foot .btn { white-space: nowrap; }
+.foot .trace { margin-left: auto; }
 </style>

@@ -9,7 +9,8 @@
                 :topology="topology"
                 :positions="savedPositions"
                 :selected-id="selectedId"
-                :focus="findingFocus"
+                :focus="mapFocus"
+                :overlay="flowView"
                 :hull-label="hullLabel"
                 :insets="insets"
                 @select="selectFromMap"
@@ -33,11 +34,17 @@
 
             <div class="sv-bar">
                 <div class="sv-lenses" role="tablist" aria-label="Lens">
-                    <button type="button" class="sv-lens active" role="tab" aria-selected="true">
-                        <i class="fas fa-map" aria-hidden="true"></i> Map
-                    </button>
-                    <button type="button" class="sv-lens" role="tab" aria-selected="false" disabled title="Coming soon: where an event would go, and where it stops">
-                        <i class="fas fa-route" aria-hidden="true"></i> Flow
+                    <button
+                        v-for="entry in lenses"
+                        :key="entry.value"
+                        type="button"
+                        :class="['sv-lens', { active: lens === entry.value }]"
+                        role="tab"
+                        :aria-selected="lens === entry.value ? 'true' : 'false'"
+                        :title="entry.title"
+                        @click="setLens(entry.value)"
+                    >
+                        <i :class="entry.icon" aria-hidden="true"></i> {{ entry.label }}
                     </button>
                     <button type="button" class="sv-lens" role="tab" aria-selected="false" disabled title="Coming soon: what leaves the servers you manage">
                         <i class="far fa-object-ungroup" aria-hidden="true"></i> Boundary
@@ -105,7 +112,7 @@
                 <button type="button" title="Fit the map" aria-label="Fit the map" @click="$refs.map.fit(true)"><i class="fas fa-expand" aria-hidden="true"></i></button>
             </div>
 
-            <MapLegend v-if="mapReady" class="sv-legend"></MapLegend>
+            <MapLegend v-if="mapReady" class="sv-legend" :lens="lens"></MapLegend>
         </section>
 
         <aside class="sv-column" aria-label="Details">
@@ -123,17 +130,49 @@
                 </div>
             </header>
             <transition :name="columnTransition" mode="out-in">
-                <div v-if="!selectedId" key="overview" ref="overviewScroll" class="sv-column-body" @scroll.passive="overviewScroll = $event.target.scrollTop">
+                <div v-if="!selectedId && lens === 'flow'" key="flow" ref="overviewScroll" class="sv-column-body" @scroll.passive="overviewScroll = $event.target.scrollTop">
+                    <template v-if="topology && flowQuery">
+                        <FlowForm
+                            :topology="topology"
+                            :query="flowQuery"
+                            :loading="flowLoading"
+                            :error="flowError"
+                            @change="setFlowQuery"
+                        ></FlowForm>
+                        <FlowResult
+                            v-if="flowView"
+                            :topology="topology"
+                            :view="flowView"
+                            :query="flowQuery"
+                            :loading="flowLoading"
+                            @select="selectFromPanel"
+                            @switch-fleet="switchFleet"
+                            @mode="setFlowMode"
+                        ></FlowResult>
+                    </template>
+                    <p v-else-if="topology" class="sv-column-note">The fleet has no server to trace an event from.</p>
+                </div>
+                <div v-else-if="!selectedId" key="overview" ref="overviewScroll" class="sv-column-body" @scroll.passive="overviewScroll = $event.target.scrollTop">
                     <template v-if="topology">
                         <OverviewSection :topology="topology"></OverviewSection>
-                        <FindingsSection :topology="topology" :active-id="findingId" @focus="focusFinding"></FindingsSection>
+                        <FindingsSection :topology="topology" :active-id="findingId" @focus="focusFinding" @trace="traceQuery"></FindingsSection>
                     </template>
                 </div>
                 <div v-else key="selection" class="sv-column-body">
                     <button type="button" class="sv-back" @click="clearSelection">
-                        <i class="fas fa-arrow-left" aria-hidden="true"></i> Overview &amp; findings
+                        <i class="fas fa-arrow-left" aria-hidden="true"></i> {{ lens === "flow" ? "Flow" : "Overview & findings" }}
                         <kbd class="sv-back-key">Esc</kbd>
                     </button>
+                    <FlowSelection
+                        v-if="lens === 'flow' && flowView"
+                        :key="`flow:${selectedId}`"
+                        :topology="topology"
+                        :view="flowView"
+                        :result="flowResult"
+                        :query="flowQuery"
+                        :selected-id="selectedId"
+                        @select="selectFromPanel"
+                    ></FlowSelection>
                     <LinkPanel
                         v-if="selectedEdge"
                         :key="selectedId"
@@ -148,9 +187,11 @@
                         :key="selectedId"
                         :topology="topology"
                         :node-key="selectedId"
+                        :traceable="lens !== 'flow' || !flowQuery || flowQuery.source !== selectedId"
                         @select="selectFromPanel"
                         @locate="locate"
                         @switch-fleet="switchFleet"
+                        @trace="traceFrom"
                     ></NodePanel>
                 </div>
             </transition>
@@ -168,7 +209,11 @@ import { agoLabel } from "@/helpers/linkHealth"
 import topologyApi from "@/api/topology"
 import FleetMap from "@/views/strategicView/map/FleetMap.vue"
 import { KIND_LABEL, allFindings, edgeOfLink, findingFocus, indexTopology, searchNodes } from "@/views/strategicView/map/mapModel"
+import { analyseFlow, apiQuery, defaultSource, emptyQuery, flowFocus, pathTo, queryReady, restoreQuery, withSource } from "@/views/strategicView/map/flowModel"
 import OverviewSection from "@/views/strategicView/panels/OverviewSection.vue"
+import FlowForm from "@/views/strategicView/panels/FlowForm.vue"
+import FlowResult from "@/views/strategicView/panels/FlowResult.vue"
+import FlowSelection from "@/views/strategicView/panels/FlowSelection.vue"
 import FindingsSection from "@/views/strategicView/panels/FindingsSection.vue"
 import NodePanel from "@/views/strategicView/panels/NodePanel.vue"
 import LinkPanel from "@/views/strategicView/panels/LinkPanel.vue"
@@ -178,6 +223,30 @@ const LINK_TEST_START_TIMEOUT = 15000
 const SAVE_DELAY = 600
 // The floating bar over the top of the canvas, and a margin elsewhere: fitting and revealing keep clear of them
 const MAP_INSETS = { top: 64, right: 52, bottom: 12, left: 12 }
+const FLOW_DELAY = 200
+const LENS_KEY = "mfc.strategicView.lens"
+const FLOW_KEY = "mfc.strategicView.flow."
+const LENSES = [
+    { value: "map", label: "Map", icon: "fas fa-map", title: "The fleet's flows and their health" },
+    { value: "flow", label: "Flow", icon: "fas fa-route", title: "Where an event would go, and where it stops" },
+]
+
+// Browser storage is a convenience: private windows and blocked site data make it throw
+function stored(storage, key) {
+    try {
+        return window[storage].getItem(key)
+    } catch (error) {
+        return null
+    }
+}
+
+function store(storage, key, value) {
+    try {
+        window[storage].setItem(key, value)
+    } catch (error) {
+        // Not kept: the default comes back next time
+    }
+}
 
 export default {
     name: "TheStrategicView",
@@ -187,6 +256,9 @@ export default {
         FleetMap,
         OverviewSection,
         FindingsSection,
+        FlowForm,
+        FlowResult,
+        FlowSelection,
         NodePanel,
         LinkPanel,
         MapLegend,
@@ -215,6 +287,14 @@ export default {
             now: Date.now(),
             linkTest: { startedAt: null, waiting: false, timer: null },
             insets: MAP_INSETS,
+            lenses: LENSES,
+            lens: stored("localStorage", LENS_KEY) === "flow" ? "flow" : "map",
+            // The event traced in the Flow lens, and the answers for it ("as configured" too, to see what is cut off)
+            flowQuery: null,
+            flowResult: null,
+            flowCompare: null,
+            flowLoading: false,
+            flowError: "",
         }
     },
     // Not reactive on purpose; set before the immediate fleet watcher runs `load()`
@@ -224,6 +304,8 @@ export default {
         this.reloadQueued = false
         this.ticker = null
         this.loadedFleet = null
+        this.flowTimer = null
+        this.flowToken = 0
     },
     computed: {
         ...mapState({
@@ -252,6 +334,22 @@ export default {
         },
         findingFocus() {
             return this.activeFinding ? findingFocus(this.topology, this.activeFinding, this.index) : null
+        },
+        flowView() {
+            if (this.lens !== "flow" || !this.topology || !this.flowResult) {
+                return null
+            }
+            return analyseFlow(this.topology, this.flowResult, this.flowCompare, this.index)
+        },
+        // What stays bright: in Flow, the event's way (to the selection when there is one); else a finding
+        mapFocus() {
+            if (this.lens === "flow") {
+                if (!this.flowView) {
+                    return null
+                }
+                return this.selectedId ? pathTo(this.flowView, this.selectedId, this.index) : flowFocus(this.flowView, this.topology, this.index)
+            }
+            return this.findingFocus
         },
         hullLabel() {
             const count = this.topology ? this.topology.nodes.filter(node => node.kind === "managed").length : 0
@@ -314,6 +412,7 @@ export default {
             this.selectedId = null
             this.findingId = null
             this.focusMechanism = null
+            this.resetFlow()
             this.flushPositions()
             try {
                 const [topology, layout] = await Promise.all([topologyApi.topology(fleet.id), topologyApi.layout(fleet.id)])
@@ -324,6 +423,9 @@ export default {
                 this.savedPositions = Object.freeze((layout && layout.positions) || {})
                 this.layoutLoaded = true
                 this.mapKey += 1
+                if (this.lens === "flow") {
+                    this.startFlow()
+                }
             } catch (error) {
                 this.topology = null
                 this.loadError = typeof error === "string" ? error : "The server did not answer."
@@ -349,6 +451,7 @@ export default {
                 if (this.selectedFleet && this.selectedFleet.id === fleetID) {
                     this.topology = Object.freeze(topology)
                     this.dropMissingSelection()
+                    this.refreshFlow()
                 }
             } catch (error) {
                 // The next change notice or a page reload brings it back
@@ -452,6 +555,149 @@ export default {
                 this.$refs.map.revealKeys(this.findingFocus.nodes)
             }
         },
+
+        // ---- Lenses and the Flow lens
+        setLens(lens) {
+            if (lens === this.lens) {
+                return
+            }
+            this.lens = lens
+            store("localStorage", LENS_KEY, lens)
+            this.findingId = null
+            if (lens === "flow") {
+                this.startFlow()
+            } else {
+                this.flowToken += 1
+                clearTimeout(this.flowTimer)
+                this.flowLoading = false
+            }
+        },
+        // Entering the lens: the selected server becomes the source; else the query of this fleet kept in this tab,
+        // else the server sending to the most others. A query already there is asked again (the map may have changed)
+        startFlow() {
+            if (!this.topology) {
+                return
+            }
+            const selected = this.selectedNode && this.selectedNode.kind === "managed" ? this.selectedNode.key : null
+            if (selected) {
+                this.select(null)
+                this.setFlowQuery(withSource(this.flowQuery, selected, this.index))
+                return
+            }
+            if (this.flowQuery && this.index.nodes.has(this.flowQuery.source)) {
+                this.scheduleFlow(0)
+                return
+            }
+            let saved = null
+            try {
+                saved = JSON.parse(stored("sessionStorage", FLOW_KEY + this.topology.fleet_id) || "null")
+            } catch (error) {
+                saved = null
+            }
+            const restored = restoreQuery(saved, this.index)
+            const source = restored ? null : defaultSource(this.topology, {}, this.index)
+            this.setFlowQuery(restored || (source ? emptyQuery(source) : null))
+        },
+        setFlowQuery(query) {
+            this.flowQuery = query
+            if (query && this.topology) {
+                store("sessionStorage", FLOW_KEY + this.topology.fleet_id, JSON.stringify(query))
+            }
+            this.scheduleFlow(FLOW_DELAY)
+        },
+        setFlowMode(mode) {
+            if (this.flowQuery && mode !== this.flowQuery.mode) {
+                this.setFlowQuery(Object.assign({}, this.flowQuery, { mode }))
+            }
+        },
+        // "Trace an event" of a server's panel
+        traceFrom(key) {
+            this.select(null)
+            this.setFlowQuery(withSource(this.flowQuery, key, this.index))
+            this.setLens("flow")
+        },
+        // "Trace in Flow" of a finding: its exact query
+        traceQuery(query) {
+            this.findingId = null
+            this.select(null)
+            this.setFlowQuery(query)
+            this.setLens("flow")
+        },
+        resetFlow() {
+            this.flowToken += 1
+            clearTimeout(this.flowTimer)
+            this.flowQuery = null
+            this.flowResult = null
+            this.flowCompare = null
+            this.flowLoading = false
+            this.flowError = ""
+        },
+        // The map changed: the source may be gone, or its sharing group; otherwise the same event is traced again
+        refreshFlow() {
+            if (this.lens !== "flow" || !this.flowQuery) {
+                return
+            }
+            const source = this.index.nodes.get(this.flowQuery.source)
+            if (!source || source.kind !== "managed") {
+                this.flowQuery = null
+                this.flowResult = null
+                this.flowCompare = null
+                this.startFlow()
+                return
+            }
+            const checked = Object.assign(withSource(this.flowQuery, this.flowQuery.source, this.index), { org: this.flowQuery.org })
+            if (JSON.stringify(checked) !== JSON.stringify(this.flowQuery)) {
+                this.setFlowQuery(checked)
+            } else {
+                this.scheduleFlow(0)
+            }
+        },
+        scheduleFlow(delay) {
+            clearTimeout(this.flowTimer)
+            if (this.lens !== "flow") {
+                return
+            }
+            this.flowTimer = setTimeout(() => this.runFlow(), delay)
+        },
+        // Asks for the flow; "as they are now" also asks "as configured", to show what current health cuts off. An
+        // answer for an older query is dropped.
+        async runFlow() {
+            const query = this.flowQuery
+            const fleet = this.selectedFleet
+            if (!fleet || !this.topology || !queryReady(query, this.index)) {
+                this.flowResult = null
+                this.flowCompare = null
+                this.flowLoading = false
+                return
+            }
+            const token = ++this.flowToken
+            this.flowLoading = true
+            this.flowError = ""
+            try {
+                const asked = topologyApi.flow(fleet.id, apiQuery(query, this.index))
+                const configured = query.mode === "health"
+                    ? topologyApi.flow(fleet.id, apiQuery(query, this.index, "config")).catch(() => null)
+                    : Promise.resolve(null)
+                const [result, compare] = await Promise.all([asked, configured])
+                if (token !== this.flowToken) {
+                    return
+                }
+                this.flowResult = Object.freeze(result)
+                this.flowCompare = compare ? Object.freeze(compare) : null
+            } catch (error) {
+                if (token !== this.flowToken) {
+                    return
+                }
+                this.flowResult = null
+                this.flowCompare = null
+                this.flowError = typeof error === "string" ? error : "The server did not answer."
+            } finally {
+                if (token === this.flowToken) {
+                    this.flowLoading = false
+                }
+            }
+        },
+
         switchFleet(fleetID) {
             if (fleetID && (!this.selectedFleet || fleetID !== this.selectedFleet.id)) {
                 this.$router.push({ name: "strategicView", params: { fleet_id: fleetID } }).catch(() => {})
@@ -608,6 +854,7 @@ export default {
         document.removeEventListener("keydown", this.onKeydown)
         clearInterval(this.ticker)
         clearTimeout(this.linkTest.timer)
+        clearTimeout(this.flowTimer)
         this.flushPositions()
     },
 }
@@ -894,6 +1141,13 @@ export default {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
+}
+
+.sv-column-note {
+    margin: 0;
+    padding: 16px;
+    font-size: 0.8125rem;
+    color: #616263;
 }
 
 .sv-back {
