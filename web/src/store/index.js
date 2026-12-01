@@ -9,7 +9,6 @@ import servers from "./modules/servers"
 import connections from "./modules/connections"
 import fleets from "./modules/fleets"
 import plugins from "./modules/plugins"
-import pinlists from "./modules/pinlists"
 import websocket from "./modules/websocket"
 import health from "./modules/health"
 import jobs from "./modules/jobs"
@@ -29,7 +28,6 @@ export default new Vuex.Store({
         servers,
         connections,
         fleets,
-        pinlists,
         plugins,
         websocket,
         health,

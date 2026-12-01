@@ -13,7 +13,7 @@
         <p class="delete-consequence">
             <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
             Their fleets and servers are deleted with them, with everything kept about those servers (usage history,
-            saved query answers), and so are their saved queries, baselines, pin lists, acknowledgements and settings.
+            saved query answers), and so are their saved queries, baselines, acknowledgements and settings.
             Their jobs stay on the Jobs page, shown as by a deleted user.
         </p>
 

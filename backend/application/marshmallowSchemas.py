@@ -8,7 +8,7 @@ from sqlalchemy import event
 from sqlalchemy.orm import mapper
 
 from application import db
-from application.DBModels import Server, Fleet, User, PinList, PinListEntry, UserSettings
+from application.DBModels import Server, Fleet, User, UserSettings
 from application.baseModel import BaseModel
 
 
@@ -130,23 +130,6 @@ class ServerListSchema(ServerSchema):
         return server
 
 
-class PinlistSchema(BaseSchema):
-
-    class Meta(BaseSchema.Meta):
-        model = PinList
-        unknown = EXCLUDE
-
-
-class PinlistEntrySchema(BaseSchema):
-
-    server_id = fields.Integer()
-    pinlist_id = fields.Integer()
-
-    class Meta(BaseSchema.Meta):
-        model = PinListEntry
-        unknown = EXCLUDE
-
-
 class ServerQuerySchema(Schema):
     timestamp = fields.Integer()
     query_result = fields.Dict()
@@ -188,12 +171,6 @@ serverQuerysSchema = ServerQuerySchema(many=True)
 
 fleetSchema = FleetSchema()
 fleetsSchema = FleetSchema(many=True)
-
-pinlistSchema = PinlistSchema()
-pinlistsSchema = PinlistSchema(many=True)
-
-pinlistEntrySchema = PinlistEntrySchema()
-pinlistEntriesSchema = PinlistEntrySchema(many=True)
 
 pluginSchema = PluginSchema()
 pluginsSchema = PluginSchema(many=True)

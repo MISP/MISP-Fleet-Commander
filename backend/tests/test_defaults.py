@@ -33,7 +33,7 @@ def test_login_tells_the_ui_a_password_change_is_required(app, client, flagged):
 
 def test_only_the_password_change_is_available(client, flagged, auth_headers, socket_client):
     headers = auth_headers(flagged)
-    for method, url in [("get", "/fleets/index"), ("get", "/users/index"), ("get", "/pinlists/index"),
+    for method, url in [("get", "/fleets/index"), ("get", "/users/index"),
                         ("post", "/users/genAPIKey/me"), ("post", "/users/edit")]:
         response = getattr(client, method)(url, headers=headers, json={})
         assert response.status_code == 403 and response.get_json()["password_change_required"] is True, url

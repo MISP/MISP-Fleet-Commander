@@ -1,5 +1,5 @@
-"""Deleting a user deletes what they own: their fleets and servers with what is kept about the servers, their pin
-lists, saved queries, settings and acknowledgements. Their jobs stay, without user, as the record of what was done.
+"""Deleting a user deletes what they own: their fleets and servers with what is kept about the servers, their saved
+queries, settings and acknowledgements. Their jobs stay, without user, as the record of what was done.
 Another user's things are left alone."""
 import time
 
@@ -9,8 +9,8 @@ import pytest
 @pytest.fixture()
 def owners(db, make_user):
     """An admin, and two users each owning a fleet of two servers and something kept about the first server"""
-    from application.DBModels import (Fleet, HealthAck, MetricSample, PinList, PinListEntry, SavedQuery,
-                                      SavedQueryResult, SavedQuerySample, Server)
+    from application.DBModels import (Fleet, HealthAck, MetricSample, SavedQuery, SavedQueryResult, SavedQuerySample,
+                                      Server)
     import application.models.jobs as jobModel
     stamp = time.time_ns()
     admin = make_user(f'root-{stamp}@test.local', is_admin=True)
@@ -27,9 +27,7 @@ def owners(db, make_user):
         first = servers[0].id
         saved = SavedQuery(user_id=owner.id, name='q', statement='SELECT COUNT(*) FROM events WHERE id < 5',
                            fleet_ids=[fleet.id], created=1, updated=1)
-        pinlist = PinList(model='events', uuid=f'{role}-{stamp}', user_id=owner.id,
-                          pinlist_entries=[PinListEntry(server_id=first, data={})])
-        db.session.add_all([saved, pinlist,
+        db.session.add_all([saved,
                             MetricSample(server_id=first, tier='raw', ts=1, values={'events': 1}),
                             HealthAck(user_id=owner.id, server_id=first, issue_id='connection:x', issue_first_seen=1,
                                       created=1)])
@@ -41,21 +39,19 @@ def owners(db, make_user):
         job = jobModel.create(owner, 'mispql_query', servers, params={'statement': saved.statement}, title='t',
                               fleet=fleet)
         world[role] = {'user': owner.id, 'fleet': fleet.id, 'servers': [s.id for s in servers], 'saved': saved.id,
-                       'pinlist': pinlist.id, 'job': job.id}
+                       'job': job.id}
     return world
 
 
 def remaining(db, world):
     """How many of the user's rows are left, table by table"""
-    from application.DBModels import (Fleet, HealthAck, Job, MetricSample, PinList, PinListEntry, SavedQuery,
-                                      SavedQueryResult, SavedQuerySample, Server, User)
+    from application.DBModels import (Fleet, HealthAck, Job, MetricSample, SavedQuery, SavedQueryResult,
+                                      SavedQuerySample, Server, User)
     servers = world['servers']
     return {
         'user': User.query.filter_by(id=world['user']).count(),
         'fleet': Fleet.query.filter_by(id=world['fleet']).count(),
         'servers': Server.query.filter(Server.id.in_(servers)).count(),
-        'pinlist': PinList.query.filter_by(id=world['pinlist']).count(),
-        'pinlist entries': PinListEntry.query.filter_by(pinlist_id=world['pinlist']).count(),
         'saved query': SavedQuery.query.filter_by(id=world['saved']).count(),
         'saved query answers': SavedQueryResult.query.filter(SavedQueryResult.server_id.in_(servers)).count(),
         'saved query history': SavedQuerySample.query.filter(SavedQuerySample.server_id.in_(servers)).count(),
@@ -73,7 +69,7 @@ def test_deleting_a_user_deletes_what_they_own(db, client, auth_headers, owners)
     assert answer.get_json() == [owners['gone']['user']]
     db.session.expire_all()
     assert remaining(db, owners['gone']) == {
-        'user': 0, 'fleet': 0, 'servers': 0, 'pinlist': 0, 'pinlist entries': 0, 'saved query': 0,
+        'user': 0, 'fleet': 0, 'servers': 0, 'saved query': 0,
         'saved query answers': 0, 'saved query history': 0, 'metrics': 0, 'acknowledgements': 0,
         'job': 1,  # The record of what was done stays
     }
@@ -81,7 +77,7 @@ def test_deleting_a_user_deletes_what_they_own(db, client, auth_headers, owners)
     assert job.user_id is None and {result.server_id for result in job.results} == {None}
     # The other user keeps everything
     assert remaining(db, owners['kept']) == {
-        'user': 1, 'fleet': 1, 'servers': 2, 'pinlist': 1, 'pinlist entries': 1, 'saved query': 1,
+        'user': 1, 'fleet': 1, 'servers': 2, 'saved query': 1,
         'saved query answers': 1, 'saved query history': 1, 'metrics': 1, 'acknowledgements': 1, 'job': 1,
     }
     assert db.session.get(User, admin.id) is not None

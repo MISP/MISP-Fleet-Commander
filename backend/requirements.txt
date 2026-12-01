@@ -102,7 +102,6 @@ multidict==7.2.1
     #   yarl
 nest-asyncio==1.6.0
     # via -r requirements.in
-pillow==13.0.0
     # via -r requirements.in
 platformdirs==4.14.5
     # via requests-cache

@@ -68,9 +68,9 @@ class User(BaseModel):
     # Not delete-orphan: a fleet's baseline has no user, and would count as an orphan of this relationship
     saved_baselines = db.relationship("Baseline", uselist=True, back_populates="user", cascade="all")
     saved_queries = db.relationship("SavedQuery", uselist=True, back_populates="user", cascade="all, delete-orphan")
-    # Deleting a user deletes what they own: their fleets with their servers (and what is kept about those), their
-    # pin lists (`pinlists`, below). Their jobs stay, without user, as the record of what was done.
-    # Not delete-orphan: fleets, servers and pin lists are created from their owner's id, not added to these lists
+    # Deleting a user deletes what they own: their fleets with their servers (and what is kept about those). Their
+    # jobs stay, without user, as the record of what was done.
+    # Not delete-orphan: fleets and servers are created from their owner's id, not added to these lists
     fleets = db.relationship("Fleet", uselist=True, cascade="all")
 
     @classmethod
@@ -305,47 +305,6 @@ class Fleet(BaseModel):
     @watched_timestamp.setter
     def watched_timestamp(self, ts):
         self._watched_timestamp = ts
-
-
-class PinList(BaseModel):
-    __tablename__ = 'pin_lists'
-    id = db.Column(db.Integer,
-                   primary_key=True)
-    model = db.Column(db.String(120),
-                     nullable=False,
-                     index=True)
-    uuid = db.Column(db.String(36),
-                            nullable=False,
-                            default='')
-    user_id = db.Column(db.Integer,
-                        db.ForeignKey('users.id'),
-                        nullable=False,
-                        index=True)
-
-    user = db.relationship('User',
-        backref=db.backref('pinlists', lazy='joined', cascade='all'))
-    pinlist_entries = db.relationship("PinListEntry", back_populates="pinlist", cascade="all, delete-orphan")
-    # pinlist_entries = db.relationship("PinListEntry", cascade="all, delete-orphan")
-
-
-class PinListEntry(BaseModel):
-    __tablename__ = 'pin_list_entries'
-    id = db.Column(db.Integer,
-                   primary_key=True)
-    pinlist_id = db.Column(db.Integer,
-                   db.ForeignKey('pin_lists.id'),
-                   nullable=False,
-                   index=True)
-    server_id = db.Column(db.Integer,
-                   db.ForeignKey('servers.id'),
-                   nullable=False,
-                   index=True)
-    data = db.Column(db.JSON,
-                     nullable=False,
-                     default='{}')
-
-    pinlist = db.relationship('PinList', back_populates="pinlist_entries")
-        # backref=db.backref('pinlist_entries', lazy='joined', cascade="all, delete-orphan"))
 
 
 class HealthAck(BaseModel):
