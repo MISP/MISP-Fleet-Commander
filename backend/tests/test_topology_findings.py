@@ -86,6 +86,15 @@ def test_a_sharing_group_that_cannot_reach_a_server_it_lists(app):
     assert [reason['code'] for reason in gaps[0]['holders'][0]['reasons']] == ['sg_org']
     assert gaps[1]['holders'][0]['reasons'][0]['code'] == 'no_path'  # Linked only for pulling from it
     assert gaps[0]['title'] == '"Partners" lists MISP 2, but its events don\'t get there'
+    # Created by the holder's host organisation, a member: the same event can be traced again
+    assert gaps[0]['holders'][0]['org'] == {'uuid': org(1)['uuid'], 'name': 'Org 1'}
+
+
+def test_a_sharing_group_gap_names_the_group_creator_when_the_host_is_not_a_member(app):
+    sharing = group(SG, 'Partners', [org(3), org(5)], servers=[(2, False)], creator=org(5))
+    g = build(server(1, links=[to(1, 2, push=True)], groups=[sharing]), server(2, hostOrg=org(2), groups=[sharing]))
+    [gap] = findingsOf(g)['sg_gaps']
+    assert gap['holders'][0]['org'] == {'uuid': org(5)['uuid'], 'name': 'Org 5'}
 
 
 def test_roaming_groups_list_no_server(app):

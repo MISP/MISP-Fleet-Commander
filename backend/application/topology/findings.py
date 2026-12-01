@@ -180,8 +180,10 @@ def sharingGroupGaps(graph: Graph, memo: Optional[dict] = None) -> List[dict]:
                     listed.setdefault(link.target, linkId)
             if not listed:
                 continue
-            result = run(graph, EventQuery(key, creatorFor(holder, group), 4, group.uuid, health=False),
-                         targets=set(listed), memo=memo)
+            creator = creatorFor(holder, group)
+            result = run(graph, EventQuery(key, creator, 4, group.uuid, health=False), targets=set(listed), memo=memo)
+            # The creator the gap was found with, so the same event can be traced again
+            creatorDict = {'uuid': creator.uuid, 'name': creator.name or graph.orgName(creator.uuid) or ''}
             for target, linkId in listed.items():
                 if result.status(target) != 'unreached':
                     continue
@@ -193,7 +195,8 @@ def sharingGroupGaps(graph: Graph, memo: Optional[dict] = None) -> List[dict]:
                     'holders': [],
                     'title': f'"{group.name}" lists {graph.nodes[target].label}, but its events don\'t get there',
                 })
-                gap['holders'].append({'node': key, 'link_id': linkId, 'reasons': stopReasons(graph, result, target)})
+                gap['holders'].append({'node': key, 'link_id': linkId, 'org': creatorDict,
+                                       'reasons': stopReasons(graph, result, target)})
     return sorted(gaps.values(), key=lambda gap: (gap['sharing_group']['name'].lower(),
                                                   graph.nodes[gap['target']].label.lower(), gap['id']))
 
