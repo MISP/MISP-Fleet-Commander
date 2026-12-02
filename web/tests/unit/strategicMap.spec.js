@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
-    COLORS, displayLabels, edgeOfLink, edgeVisual, findingFocus, labelSize, neighbourhood, nodeRadius, nodeVisual, searchNodes,
-    shortHost, summary, topologyDiff,
+    COLORS, displayLabels, edgeImpact, edgeOfLink, edgeVisual, findingFocus, findingsFocus, impactSentence, indexTopology, labelSize,
+    neighbourhood, nodeRadius, nodeVisual, searchNodes, serverImpact, shortHost, summary, topologyDiff,
 } from "@/views/strategicView/map/mapModel"
 import { completePositions, managedDisc, placeOutside, settleOutside } from "@/views/strategicView/map/layoutPlacement"
 import { REDUNDANCY_MARKER, edgeStyle, graphOptions, nodeStyle, rawGraph } from "@/views/strategicView/map/pivotickAdapter"
@@ -105,6 +105,42 @@ describe("map model", () => {
         const gap = findingFocus(topology, topology.findings.sg_gaps[0])
         expect([...gap.nodes].sort()).toEqual(["server:2", "server:3", "server:4"])
         expect([...gap.edges]).toEqual(["server:3>server:4"])
+    })
+
+    it("says what a broken link or a server that won't forward cuts off, as Needs attention does", () => {
+        const topology = fleet()
+        // Two cut-offs: the broken push 1 → 3 alone; then with the pull of link 3-7 and server 2 not forwarding
+        topology.findings.cutoffs = [
+            {
+                id: "cutoff:small", kind: "cutoff", targets: [{ node: "server:3" }], sources: ["server:1"],
+                causes: [{ mechanism: "push:1:13", edge: "server:1>server:3", owner: "server:1", level: "broken", issue_id: "sync_link:1:13" }],
+            },
+            {
+                id: "cutoff:big", kind: "cutoff", targets: [{ node: "server:4" }, { node: "uuid:ext-1" }], sources: ["server:1", "server:9"],
+                causes: [
+                    { mechanism: "push:1:13", edge: "server:1>server:3", owner: "server:1", level: "broken", issue_id: "sync_link:1:13" },
+                    { mechanism: "push:3:7", edge: "server:3>server:4", owner: "server:3", level: "broken", issue_id: null },
+                    { mechanism: "pull:3:7", edge: "server:4>server:3", owner: "server:3", level: "broken", issue_id: null },
+                    { mechanism: "push:2:4", edge: "server:2>server:4", owner: "server:2", level: "ok", issue_id: null },
+                ],
+            },
+        ]
+        const index = indexTopology(topology)
+        const impact = edgeImpact(topology, "server:1>server:3", index)
+        expect(impact.findings).toEqual(["cutoff:big", "cutoff:small"])
+        expect(impact.targets).toEqual(["server:3", "server:4", "uuid:ext-1"])
+        expect(impact.sources).toEqual(["server:1", "server:9"])
+        // The push and the pull of link 3-7 are one cause
+        expect(impact.others).toEqual({ links: 1, servers: 1 })
+        expect(impactSentence(impact, index)).toBe(
+            "Cuts Charlie CERT, Delta and Partner CERT off from Hub A and Lab, with 1 other broken link and 1 server that won't forward")
+        const server = serverImpact(topology, "server:2", index)
+        expect(server.findings).toEqual(["cutoff:big"])
+        expect(impactSentence(server, index)).toBe("Cuts Delta and Partner CERT off from Hub A and Lab, with 2 broken links")
+        expect(edgeImpact(topology, "server:3>server:4", index).others).toEqual({ links: 1, servers: 1 })
+        expect(edgeImpact(topology, "server:1>server:2", index)).toBe(null)
+        expect([...findingsFocus(topology, ["cutoff:small", "sg_gap:g:server:4"], index).nodes].sort())
+            .toEqual(["server:1", "server:2", "server:3", "server:4"])
     })
 
     it("finds the edge of a deep-linked sync link, preferring the one carrying events", () => {

@@ -25,6 +25,18 @@
                 </span>
             </div>
             <div v-if="issue.detail" class="issue-detail">{{ issue.detail }}</div>
+            <div v-if="issue.impact" class="issue-impact">
+                <i class="fas fa-unlink impact-icon" aria-hidden="true"></i>
+                <span class="impact-text">
+                    <span class="sr-only">Impact: </span>{{ issue.impact.text }}
+                    <router-link v-if="showMapLink" :to="mapLink" class="map-link">Show on map</router-link>
+                </span>
+            </div>
+            <div v-else-if="showMapLink" class="issue-map">
+                <router-link :to="mapLink" class="map-link">
+                    <i class="fas fa-satellite-dish" aria-hidden="true"></i>Show on map
+                </router-link>
+            </div>
             <div v-if="issue.ack !== null" class="issue-ack">
                 <i class="fas fa-bell-slash mr-1" aria-hidden="true"></i>
                 <span>{{ ackText }}</span>
@@ -70,7 +82,7 @@
 
 <script>
 import moment from "moment"
-import { SEVERITY_META, actionMeta } from "./healthLabels"
+import { SEVERITY_META, actionMeta, mapRoute } from "./healthLabels"
 
 export default {
     name: "IssueRow",
@@ -103,6 +115,13 @@ export default {
         },
         serverLink() {
             return { name: "servers.view", params: { server_id: this.issue.server_id } }
+        },
+        mapLink() {
+            return mapRoute(this.issue.map)
+        },
+        // Not when the main button already goes there
+        showMapLink() {
+            return this.mapLink !== null && !(this.issue.action && this.issue.action.kind === "open_map")
         },
         since() {
             if (!this.issue.first_seen) {
@@ -230,6 +249,52 @@ export default {
     -webkit-box-orient: vertical;
     overflow: hidden;
     overflow-wrap: anywhere;
+}
+
+/* What a broken link cuts off on the fleet's map: the consequence, so it reads before the acknowledgement */
+.issue-impact {
+    display: flex;
+    align-items: baseline;
+    gap: 0.4rem;
+    font-size: 0.8125rem;
+    color: #3d4451;
+    margin-top: 0.25rem;
+}
+
+.impact-icon {
+    flex: 0 0 auto;
+    color: var(--health-critical-ink);
+    font-size: 0.75rem;
+}
+
+.impact-text {
+    min-width: 0;
+    overflow-wrap: break-word;
+}
+
+.issue-map {
+    font-size: 0.8125rem;
+    margin-top: 0.2rem;
+}
+
+.map-link {
+    color: var(--var-color-lapislazuli);
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.impact-text .map-link {
+    margin-left: 0.35rem;
+}
+
+.issue-map .map-link i {
+    font-size: 0.75rem;
+    margin-right: 0.35rem;
+}
+
+.map-link:hover,
+.map-link:focus {
+    color: var(--var-color-yankeesblue);
 }
 
 .issue-ack {

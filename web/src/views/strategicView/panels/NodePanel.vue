@@ -22,6 +22,14 @@
                     <div v-for="(message, i) in ringReasons" :key="i">{{ message }}</div>
                 </div>
             </div>
+            <CutOffImpact
+                v-if="impact"
+                :impact="impact"
+                :index="index"
+                :highlighted-findings="highlightedFindings"
+                title="What its pushes no longer reach"
+                @highlight="$emit('highlight', $event)"
+            ></CutOffImpact>
 
             <div v-if="node.kind === 'other_fleet'" class="block">
                 <p class="summary">
@@ -189,8 +197,9 @@
 </template>
 
 <script>
-import { KIND_LABEL, LEVEL_LABEL, RING_LABEL, indexTopology } from "../map/mapModel"
+import { KIND_LABEL, LEVEL_LABEL, RING_LABEL, indexTopology, serverImpact } from "../map/mapModel"
 import { KIND_ICON, LEVEL_ICON, edgesOfNode, nodeLabel, nodeUrl, orgName, plural, stripScheme } from "./panelHelpers"
+import CutOffImpact from "./CutOffImpact.vue"
 import { agoLabel } from "@/helpers/linkHealth"
 import { websocketMixin } from "@/helpers/websocketMixin"
 
@@ -198,6 +207,7 @@ const FLOW_LIMIT = 5
 
 export default {
     name: "PanelNodePanel",
+    components: { CutOffImpact },
     mixins: [websocketMixin],
     props: {
         topology: {
@@ -212,6 +222,11 @@ export default {
         traceable: {
             type: Boolean,
             default: true,
+        },
+        // The findings the map highlights now
+        highlightedFindings: {
+            type: Array,
+            default: null,
         },
     },
     data() {
@@ -252,6 +267,10 @@ export default {
                 return null
             }
             return (this.node.ring_reasons || []).map((reason) => (typeof reason === "string" ? reason : reason.message)).filter(Boolean)
+        },
+        // The cut-offs behind this server not forwarding (its pushes don't go out)
+        impact() {
+            return this.node.ring === "wont_forward" ? serverImpact(this.topology, this.node.key, this.index) : null
         },
         snapshotAge() {
             return typeof this.node.snapshot_at === "number" ? agoLabel(this.node.snapshot_at, Date.now()) : "no snapshot yet"

@@ -279,6 +279,127 @@ export function allFindings(topology) {
     return [...(findings.cutoffs || []), ...(findings.sg_gaps || [])]
 }
 
+// Several findings brought forward at once (all the cut-offs a link is behind)
+export function findingsFocus(topology, ids, index = indexTopology(topology)) {
+    const nodes = new Set()
+    const edges = new Set()
+    const wanted = new Set(ids || [])
+    for (const finding of allFindings(topology)) {
+        if (!wanted.has(finding.id)) {
+            continue
+        }
+        const focus = findingFocus(topology, finding, index)
+        focus.nodes.forEach((key) => nodes.add(key))
+        focus.edges.forEach((id) => edges.add(id))
+    }
+    return { nodes, edges }
+}
+
+// Who stands behind a cut-off's cause: a broken link (its health issue when there is one: a push and a pull of one link
+// are one cause) or a server that won't forward. Grouped as Needs attention groups them, so both say the same
+function causeRef(cause) {
+    if (cause.level === "broken") {
+        const link = String(cause.mechanism || "").split(":").slice(1).join(":")
+        return { ref: cause.issue_id || `link:${link}`, kind: "link" }
+    }
+    return { ref: `server:${cause.owner}`, kind: "server" }
+}
+
+function labelOf(index, key) {
+    if (index.labels && index.labels.has(key)) {
+        return index.labels.get(key)
+    }
+    const node = index.nodes.get(key)
+    return node ? node.label : key
+}
+
+// What the causes matching `isOwn` cut off, over every cut-off they are behind: `{findings: [ids, largest first],
+// targets: [keys], sources: [keys], others: {links, servers}, kind}` (`kind`: what the own causes are, "link" or
+// "server"), or null
+export function cutOffImpact(topology, isOwn, index = indexTopology(topology)) {
+    const found = []
+    const targets = new Set()
+    const sources = new Set()
+    const others = new Map()
+    const own = new Set()
+    let kind = "link"
+    for (const finding of (topology.findings && topology.findings.cutoffs) || []) {
+        const causes = finding.causes || []
+        if (!causes.some(isOwn)) {
+            continue
+        }
+        found.push(finding)
+        for (const target of finding.targets || []) {
+            targets.add(target.node)
+        }
+        for (const source of finding.sources || []) {
+            sources.add(source)
+        }
+        for (const cause of causes) {
+            const ref = causeRef(cause)
+            if (isOwn(cause)) {
+                own.add(ref.ref)
+                kind = ref.kind
+            } else {
+                others.set(ref.ref, ref.kind)
+            }
+        }
+    }
+    if (found.length === 0) {
+        return null
+    }
+    own.forEach((ref) => others.delete(ref))
+    const byLabel = (keys) => [...keys].sort((a, b) => labelOf(index, a).localeCompare(labelOf(index, b)) || (a < b ? -1 : 1))
+    const kinds = [...others.values()]
+    return {
+        findings: found.sort((a, b) => (b.targets || []).length - (a.targets || []).length).map((finding) => finding.id),
+        targets: byLabel(targets),
+        sources: byLabel(sources),
+        others: { links: kinds.filter((k) => k === "link").length, servers: kinds.filter((k) => k === "server").length },
+        kind,
+    }
+}
+
+// The cut-offs a link is behind: the broken mechanisms on this edge
+export function edgeImpact(topology, edgeId, index) {
+    return cutOffImpact(topology, (cause) => cause.edge === edgeId, index)
+}
+
+// The cut-offs a server is behind because it won't forward (its pushes don't go out)
+export function serverImpact(topology, key, index) {
+    return cutOffImpact(topology, (cause) => cause.level !== "broken" && cause.owner === key, index)
+}
+
+function namesText(names, limit = 3) {
+    if (names.length > limit + 1) {
+        return `${names.slice(0, limit).join(", ")} and ${names.length - limit} others`
+    }
+    return names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
+}
+
+function countText(count, one, many) {
+    return `${count} ${count === 1 ? one : many}`
+}
+
+// "Cuts C and D off from A, with 2 other broken links": Needs attention's wording
+export function impactSentence(impact, index) {
+    const names = (keys) => namesText(keys.map((key) => labelOf(index, key)))
+    let text = `Cuts ${names(impact.targets)} off from ${names(impact.sources)}`
+    const extras = []
+    if (impact.others.links) {
+        const other = impact.kind === "link" ? "other " : ""
+        extras.push(countText(impact.others.links, `${other}broken link`, `${other}broken links`))
+    }
+    if (impact.others.servers) {
+        const other = impact.kind === "server" ? "other " : ""
+        extras.push(countText(impact.others.servers, `${other}server that won't forward`, `${other}servers that won't forward`))
+    }
+    if (extras.length) {
+        text += `, with ${extras.join(" and ")}`
+    }
+    return text
+}
+
 // The edge carrying a sync link, from its `vid` (`<source server id>-<remote server id>`, the Connections page's
 // deep link). A link that pushes and pulls sits on two edges: the event-carrying push wins, then the pull.
 export function edgeOfLink(topology, vid) {

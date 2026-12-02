@@ -2,7 +2,7 @@ import Vue from "vue"
 import api from "@/api/health"
 
 export const SEVERITIES = ["critical", "warning", "info"]
-export const CATEGORIES = ["availability", "version", "workers", "sync", "services", "config", "freshness", "users", "queries"]
+export const CATEGORIES = ["availability", "version", "workers", "sync", "sharing_groups", "services", "config", "freshness", "users", "queries"]
 
 const PENDING_TIMEOUT_MS = 90 * 1000
 // Live updates carry issues, not the summary (server list, refresh times): reload it once updates settle
@@ -24,9 +24,19 @@ export function worstSeverity(issues) {
     return worst
 }
 
-// Most severe first, then the oldest. IDs compare as plain strings, as the backend sorts them
+// How much an issue cuts off on its fleet's map: `targets` (servers cut off) or `sources` (those they no longer get
+// events from)
+function impactCount(issue, what) {
+    const list = issue.impact ? issue.impact[what] : null
+    return Array.isArray(list) ? list.length : 0
+}
+
+// Most severe first; in one severity, what cuts the most off first (impact never raises the severity); then the
+// oldest. IDs compare as plain strings, as the backend sorts them
 export function compareIssues(a, b) {
     return severityRank(a.severity) - severityRank(b.severity)
+        || impactCount(b, "targets") - impactCount(a, "targets")
+        || impactCount(b, "sources") - impactCount(a, "sources")
         || (a.first_seen || 0) - (b.first_seen || 0)
         || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 }

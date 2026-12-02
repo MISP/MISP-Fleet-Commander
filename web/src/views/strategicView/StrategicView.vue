@@ -198,8 +198,10 @@
                         :topology="topology"
                         :edge-id="selectedId"
                         :focus-mechanism="focusMechanism"
+                        :highlighted-findings="impactFindings"
                         @select="selectFromPanel"
                         @locate="locate"
+                        @highlight="highlightImpact"
                     ></LinkPanel>
                     <NodePanel
                         v-else-if="selectedNode"
@@ -207,8 +209,10 @@
                         :topology="topology"
                         :node-key="selectedId"
                         :traceable="lens !== 'flow' || !flowQuery || flowQuery.source !== selectedId"
+                        :highlighted-findings="impactFindings"
                         @select="selectFromPanel"
                         @locate="locate"
+                        @highlight="highlightImpact"
                         @switch-fleet="switchFleet"
                         @trace="traceFrom"
                     ></NodePanel>
@@ -227,7 +231,7 @@ import { websocketMixin } from "@/helpers/websocketMixin"
 import { agoLabel } from "@/helpers/linkHealth"
 import topologyApi from "@/api/topology"
 import FleetMap from "@/views/strategicView/map/FleetMap.vue"
-import { KIND_LABEL, allFindings, edgeOfLink, findingFocus, indexTopology, searchNodes } from "@/views/strategicView/map/mapModel"
+import { KIND_LABEL, allFindings, edgeImpact, edgeOfLink, findingFocus, findingsFocus, indexTopology, searchNodes, serverImpact } from "@/views/strategicView/map/mapModel"
 import { analyseFlow, apiQuery, defaultSource, emptyQuery, flowFocus, pathTo, queryReady, restoreQuery, withSource } from "@/views/strategicView/map/flowModel"
 import { FILTERS as BOUNDARY_FILTERS, analyseBoundary, boundaryFocus, selectionFocus } from "@/views/strategicView/map/boundaryModel"
 import OverviewSection from "@/views/strategicView/panels/OverviewSection.vue"
@@ -305,6 +309,8 @@ export default {
             selectedId: null,
             focusMechanism: null,
             findingId: null,
+            // The cut-offs a selected link or server is behind, highlighted from its panel ("Highlight on map")
+            impactFindings: null,
             columnTransition: "sv-forward",
             overviewScroll: 0,
             searchQuery: "",
@@ -361,6 +367,11 @@ export default {
         selectedEdge() {
             return this.index && this.selectedId ? this.index.edges.get(this.selectedId) || null : null
         },
+        // The deep link in the URL (see focusFromRoute), as one value: a URL carrying a link and a finding is applied once
+        routeFocusKey() {
+            const query = this.$route.query
+            return [query.link, query.node, query.finding].map(value => value || "").join("|")
+        },
         activeFinding() {
             return this.topology && this.findingId ? allFindings(this.topology).find(f => f.id === this.findingId) || null : null
         },
@@ -394,7 +405,7 @@ export default {
                 }
                 return this.selectedId ? selectionFocus(this.boundaryView, this.selectedId, this.index) : boundaryFocus(this.boundaryView, this.boundaryFilter)
             }
-            return this.findingFocus
+            return this.impactFindings ? findingsFocus(this.topology, this.impactFindings, this.index) : this.findingFocus
         },
         backLabel() {
             if (this.lens === "flow") {
@@ -462,6 +473,7 @@ export default {
             this.layoutLoaded = false
             this.selectedId = null
             this.findingId = null
+            this.impactFindings = null
             this.focusMechanism = null
             this.resetFlow()
             this.resetBoundary()
@@ -529,10 +541,15 @@ export default {
             if (this.findingId && !this.activeFinding) {
                 this.findingId = null
             }
+            if (this.impactFindings) {
+                const known = new Set(allFindings(this.topology).map(finding => finding.id))
+                const kept = this.impactFindings.filter(id => known.has(id))
+                this.impactFindings = kept.length ? kept : null
+            }
         },
         onMapReady() {
             this.mapReady = true
-            this.focusLinkFromRoute()
+            this.focusFromRoute()
         },
 
         // ---- Layout saving: drags are batched, a re-arrange replaces everything
@@ -594,6 +611,7 @@ export default {
             if (id !== null) {
                 this.findingId = null
             }
+            this.impactFindings = null
             this.columnTransition = id === null ? "sv-backward" : "sv-forward"
             this.focusMechanism = null
             this.selectedId = id
@@ -608,8 +626,16 @@ export default {
         },
         focusFinding(id) {
             this.findingId = id
+            this.impactFindings = null
             if (id && this.findingFocus && this.$refs.map) {
                 this.$refs.map.revealKeys(this.findingFocus.nodes)
+            }
+        },
+        // From a link or server panel: the cut-offs it is behind (null clears)
+        highlightImpact(ids) {
+            this.impactFindings = ids && ids.length ? ids.slice() : null
+            if (this.impactFindings && this.$refs.map) {
+                this.$refs.map.revealKeys(findingsFocus(this.topology, this.impactFindings, this.index).nodes)
             }
         },
 
@@ -621,6 +647,7 @@ export default {
             this.lens = lens
             store("localStorage", LENS_KEY, lens)
             this.findingId = null
+            this.impactFindings = null
             if (lens === "flow") {
                 this.startFlow()
             } else {
@@ -853,26 +880,73 @@ export default {
             setTimeout(() => { this.searchOpen = false }, 120)
         },
 
-        // ---- `?link=<vid>` (from the Connections page): select the edge carrying that link, then drop it from the URL
-        focusLinkFromRoute() {
-            const vid = this.$route.query.link
-            if (!vid || !this.mapReady || !this.topology) {
+        // ---- Deep links, dropped from the URL once applied: `?link=<vid>` (from the Connections page, Needs attention)
+        // selects the edge carrying that link; `?node=<key>` selects a node; `&finding=<id>` (Needs attention) also
+        // highlights what it cuts off, or alone highlights that finding with the overview
+        focusFromRoute() {
+            const { link, node, finding } = this.$route.query
+            if ((!link && !node && !finding) || !this.mapReady || !this.topology) {
                 return
             }
             const query = Object.assign({}, this.$route.query)
             delete query.link
+            delete query.node
+            delete query.finding
             this.$router.replace({ query }).catch(() => {})
-            const found = edgeOfLink(this.topology, String(vid))
-            if (!found) {
-                this.$bvToast.toast("It is not on this fleet's map: the fleet or its links may have changed.", {
-                    title: "Link not found",
-                    variant: "warning",
-                })
-                return
+            const wanted = finding ? allFindings(this.topology).find(item => item.id === String(finding)) || null : null
+            if (finding && this.lens !== "map") {
+                this.setLens("map")
             }
-            this.select(found.edge.id)
-            this.focusMechanism = found.mechanism.id
-            this.$nextTick(() => this.locate(found.edge.id))
+            let selected = null
+            if (link) {
+                const found = this.linkFor(String(link), wanted)
+                if (!found) {
+                    this.$bvToast.toast("It is not on this fleet's map: the fleet or its links may have changed.", {
+                        title: "Link not found",
+                        variant: "warning",
+                    })
+                } else {
+                    this.select(found.edge.id)
+                    this.focusMechanism = found.mechanism.id
+                    selected = found.edge.id
+                }
+            } else if (node) {
+                if (this.index.nodes.has(String(node))) {
+                    this.select(String(node))
+                    selected = String(node)
+                } else {
+                    this.$bvToast.toast("That server is not on this fleet's map any more.", {
+                        title: "Server not found",
+                        variant: "warning",
+                    })
+                }
+            }
+            if (finding && !wanted) {
+                const gap = String(finding).startsWith("sg_gap:")
+                this.$bvToast.toast(gap ? "The sharing group's events get there now." : "Nothing is cut off there any more.", {
+                    title: "Cleared since",
+                    variant: "info",
+                })
+            } else if (wanted && selected) {
+                // The selection's whole impact, when the finding is part of it: what its panel says
+                const impact = link ? edgeImpact(this.topology, selected, this.index) : serverImpact(this.topology, selected, this.index)
+                this.highlightImpact(impact && impact.findings.includes(wanted.id) ? impact.findings : [wanted.id])
+            } else if (wanted) {
+                this.focusFinding(wanted.id)
+            }
+            if (selected) {
+                this.$nextTick(() => this.locate(selected))
+            }
+        },
+        // The edge carrying a link: the one behind the finding when there is one (a link that pushes and pulls is on two
+        // edges), else the one the Connections page means
+        linkFor(vid, finding) {
+            const cause = finding && finding.kind === "cutoff"
+                ? (finding.causes || []).find(item => String(item.mechanism || "").split(":").slice(1).join("-") === vid)
+                : null
+            const edge = cause ? this.index.edges.get(cause.edge) : null
+            const mechanism = edge ? edge.mechanisms.find(item => item.id === cause.mechanism) : null
+            return mechanism ? { edge, mechanism } : edgeOfLink(this.topology, vid)
         },
 
         // ---- Test all links
@@ -924,8 +998,10 @@ export default {
                 this.reload()
             }
         },
-        "$route.query.link"() {
-            this.focusLinkFromRoute()
+        routeFocusKey(key) {
+            if (key !== "||") {
+                this.focusFromRoute()
+            }
         },
         searchQuery() {
             this.searchIndex = 0

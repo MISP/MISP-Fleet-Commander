@@ -21,6 +21,13 @@
             </div>
         </div>
 
+        <CutOffImpact
+            v-if="impact"
+            :impact="impact"
+            :index="index"
+            :highlighted-findings="highlightedFindings"
+            @highlight="$emit('highlight', $event)"
+        ></CutOffImpact>
         <div v-if="redundancy" class="callout c-degraded">
             <i class="fas fa-code-branch" aria-hidden="true"></i>
             <div><b>Redundancy degraded</b><br>{{ redundancy }}</div>
@@ -52,14 +59,15 @@
 </template>
 
 <script>
-import { indexTopology } from "../map/mapModel"
+import { edgeImpact, indexTopology } from "../map/mapModel"
+import CutOffImpact from "./CutOffImpact.vue"
 import LevelPill from "./LevelPill.vue"
 import MechanismBlock from "./MechanismBlock.vue"
 import { faintNote, nodeLabel, nodeUrl, plural, redundancyNote, stripScheme } from "./panelHelpers"
 
 export default {
     name: "PanelLinkPanel",
-    components: { LevelPill, MechanismBlock },
+    components: { CutOffImpact, LevelPill, MechanismBlock },
     props: {
         topology: {
             type: Object,
@@ -72,6 +80,11 @@ export default {
         // a mechanism id: its block opens and scrolls into view
         focusMechanism: {
             type: String,
+            default: null,
+        },
+        // The findings the map highlights now
+        highlightedFindings: {
+            type: Array,
             default: null,
         },
     },
@@ -105,6 +118,10 @@ export default {
         },
         faint() {
             return faintNote(this.edge)
+        },
+        // The cut-offs this edge's broken mechanisms are behind
+        impact() {
+            return edgeImpact(this.topology, this.edge.id, this.index)
         },
     },
     methods: {

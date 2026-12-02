@@ -11,6 +11,7 @@ export const CATEGORY_LABELS = {
     version: "Version",
     workers: "Workers",
     sync: "Sync",
+    sharing_groups: "Sharing groups",
     services: "Services",
     config: "Configuration",
     freshness: "Freshness",
@@ -38,6 +39,7 @@ export const RULE_LABELS = {
     baseline_drift: "Baseline drift",
     organisation_mismatch: "Organisation mismatches",
     saved_query: "Saved queries",
+    sg_gap: "Sharing group gaps",
 }
 
 const TAB_ACTIONS = {
@@ -67,9 +69,26 @@ export function actionMeta(action) {
             return { label: "Open baseline", icon: "fas fa-ruler-combined" }
         case "open_saved_query":
             return { label: "Open saved query", icon: "fas fa-bookmark" }
+        case "open_map":
+            return { label: "Show on map", icon: "fas fa-satellite-dish" }
         default:
             return null
     }
+}
+
+// Where "Show on map" goes: the issue's fleet on the Strategic View, its link or server selected, its finding
+// highlighted (`issue.map`: {fleet_id, link?, node?, finding?})
+export function mapRoute(place) {
+    if (!place || place.fleet_id === undefined || place.fleet_id === null) {
+        return null
+    }
+    const query = {}
+    for (const name of ["link", "node", "finding"]) {
+        if (place[name]) {
+            query[name] = String(place[name])
+        }
+    }
+    return { name: "strategicView", params: { fleet_id: place.fleet_id }, query }
 }
 
 export function countsText(counts) {
