@@ -317,6 +317,36 @@ def settingValue(serverSettings, name: str):
     return None
 
 
+# The settings the map reads (`parseConfig`, `managedNode`); of the rest of the diagnostics, only the versions
+MAP_SETTINGS = frozenset(('MISP.uuid', 'MISP.host_org_id', 'MISP.baseurl', 'MISP.external_baseurl',
+                          'MISP.enableOrgBlocklisting', 'MISP.enableEventBlocklisting'))
+
+
+def mapSlice(snapshot):
+    """What the map reads of a stored snapshot: its sync configuration sections and a few settings. A server's
+    diagnostics make most of its snapshot (all of MISP's settings): the slice is a small fraction of it"""
+    if not isinstance(snapshot, dict):
+        return snapshot
+    sliced = {'timestamp': snapshot.get('timestamp')}
+    queryResult = snapshot.get('query_result')
+    if not isinstance(queryResult, dict):
+        return sliced
+    result = {name: queryResult[name] for name in FLOW_SECTIONS if name in queryResult}
+    settings = queryResult.get('serverSettings')
+    if isinstance(settings, dict) and not sectionError(settings):
+        result['serverSettings'] = {
+            'finalSettings': [entry for entry in settings.get('finalSettings') or []
+                              if isinstance(entry, dict) and entry.get('setting') in MAP_SETTINGS],
+            'version': settings.get('version'),
+        }
+    elif 'serverSettings' in queryResult:
+        result['serverSettings'] = settings
+    # The other sections stay listed, empty: the map tells a snapshot holding nothing from one holding something
+    result.update({name: None for name in queryResult if name not in result})
+    sliced['query_result'] = result
+    return sliced
+
+
 def sectionError(section) -> bool:
     return isinstance(section, dict) and 'error' in section
 

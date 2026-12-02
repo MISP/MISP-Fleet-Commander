@@ -6,8 +6,10 @@ The map is built from the snapshots, connection tests and health issues of **all
 shows its servers and their neighbours, but events flow through the viewer's other fleets too. Nothing here asks a
 MISP anything.
 
-Every change of a server's data bumps a counter of its owner. The built graph (in this process) and the findings (in
-Redis) are kept for the counter value they were made at. Changes are also noted per fleet: a worker tells the owner
+Every change of a server's data bumps a counter of its owner. The built graph (in this process), the findings and
+what the graph was built from (in Redis) are kept for the counter value they were made at. What it is built from is
+small: the part of each snapshot the map reads, and the server's health issues. A process without the graph builds it
+from that, without reading and evaluating every snapshot again (most of a snapshot is diagnostics). Changes are also noted per fleet: a worker tells the owner
 once the fleet has been quiet for `NOTICE_DELAY` seconds (`TOPOLOGY_CHANGED`), after computing the findings of every
 fleet of the owner (a link of one fleet can cut off servers on the map of another).
 
@@ -32,6 +34,7 @@ from application.topology import serialize
 
 NOTICE_DELAY = 2
 GRAPH_TTL = 60
+INPUTS_TTL = 300
 GRAPH_CACHE_SIZE = 16
 MAX_LAYOUT_POSITIONS = 5000
 MAX_NODE_KEY = 255
@@ -54,50 +57,81 @@ def ownedFleet(user, fleet_id: int) -> Fleet:
 
 # Building
 
-def serverInputs(user, servers, ctx: Context):
-    """What the map is built from, for each server: its snapshot, health issues (acknowledged or not) and the API
+def serverInputs(servers, ctx: Context):
+    """What the map is built from, for each server: what it reads of its snapshot, its health issues and the API
     volume of its sync organisations"""
-    from application.models.health import ackApplies, acksByIssue
     uuids = [server.uuid for server in servers]
     snapshots = redisModel.getServerInfos(uuids)
     statuses = redisModel.getServerStatuses(uuids)
     syncOrgs = redisModel.getServerSyncOrgsMany(uuids)
-    acks = acksByIssue(user.id, [server.id for server in servers])
     inputs = []
     for server, snapshot, status, orgs in zip(servers, snapshots, statuses, syncOrgs):
-        issues = []
-        for issue in evaluate_server(server, ctx, snapshot=snapshot, status=status):
-            data = issue.to_dict()
-            data['ack'] = {} if ackApplies(acks.get(issue.id), issue, ctx.now) else None
-            issues.append(data)
+        issues = [issue.to_dict() for issue in evaluate_server(server, ctx, snapshot=snapshot, status=status)]
         inputs.append(graphModule.ServerInput(id=server.id, name=server.name or server.url or f'#{server.id}',
-                                              url=server.url or '', fleet_id=server.fleet_id, snapshot=snapshot,
-                                              issues=issues, sync_orgs=orgs))
+                                              url=server.url or '', fleet_id=server.fleet_id,
+                                              snapshot=graphModule.mapSlice(snapshot), issues=issues, sync_orgs=orgs))
     return inputs
+
+
+def applyAcks(user, inputs, now: int) -> None:
+    """Whether each issue is acknowledged, as of now (`ack`: {} or None)"""
+    from application.models.health import ackApplies, acksByIssue
+    acks = acksByIssue(user.id, [server.id for server in inputs])
+    for server in inputs:
+        for issue in server.issues:
+            issue['ack'] = {} if ackApplies(acks.get(issue.get('id')), issue, now) else None
+
+
+INPUT_FIELDS = ('id', 'name', 'url', 'fleet_id', 'snapshot', 'issues', 'sync_orgs')
+
+
+def storedInputs(user, version: int) -> Optional[tuple]:
+    """The servers' inputs and the latest release stored at this counter value, acknowledgements as of now"""
+    stored = redisModel.getTopologyInputs(user.id, version)
+    if stored is None:
+        return None
+    try:
+        inputs = [graphModule.ServerInput(**{name: entry[name] for name in INPUT_FIELDS})
+                  for entry in stored['inputs']]
+    except (KeyError, TypeError):
+        return None
+    applyAcks(user, inputs, int(time.time()))
+    return inputs, stored.get('latest_release')
 
 
 GRAPHS: Dict[Tuple[int, int], tuple] = {}
 GRAPHS_LOCK = threading.Lock()
 
 
-def prepare(user) -> tuple:
-    """What every fleet's map of the viewer is built from: the fleet names, each server's inputs, the latest release"""
+def prepare(user, version: Optional[int] = None) -> tuple:
+    """What every fleet's map of the viewer is built from: the fleet names, each server's inputs, the latest release.
+    Given the change counter they are for, the inputs stored at that value if any, else they are stored for it"""
     fleets = {fleet.id: fleet.name for fleet in Fleet.query.filter_by(user_id=user.id).all()}
+    stored = storedInputs(user, version) if version is not None else None
+    if stored is not None:
+        return (fleets,) + stored
     servers = Server.query.filter_by(user_id=user.id).order_by(Server.id).all()
     ctx = Context.for_user(user)
     # Its health issues read the views as stored: building the map is what brings them up to date
     ctx.topology_views[user.id] = healthViews(user.id, request=False)
-    return fleets, serverInputs(user, servers, ctx), ctx.latest_release
+    inputs = serverInputs(servers, ctx)
+    if version is not None:
+        redisModel.saveTopologyInputs(user.id, version, {
+            'latest_release': ctx.latest_release,
+            'inputs': [{name: getattr(server, name) for name in INPUT_FIELDS} for server in inputs],
+        }, INPUTS_TTL)
+    applyAcks(user, inputs, ctx.now)
+    return fleets, inputs, ctx.latest_release
 
 
-def build(user, fleet_id: int, prepared: Optional[tuple] = None) -> graphModule.Graph:
-    fleets, inputs, latestRelease = prepared if prepared is not None else prepare(user)
+def build(user, fleet_id: int, prepared: Optional[tuple] = None, version: Optional[int] = None) -> graphModule.Graph:
+    fleets, inputs, latestRelease = prepared if prepared is not None else prepare(user, version)
     return graphModule.build(inputs, fleets, fleet_id, latestRelease)
 
 
 def graphFor(user, fleet_id: int, prepared=None) -> Tuple[graphModule.Graph, int]:
     """The map of the viewer's servers with `fleet_id` selected, and the change counter it reflects. `prepared`: a
-    callable giving `prepare(user)`, for building several fleets' maps from one read of the servers"""
+    callable giving `prepare(user, version)`, for building several fleets' maps from one read of the servers"""
     version = redisModel.getTopologyVersion(user.id)
     key = (user.id, fleet_id)
     now = time.time()
@@ -105,7 +139,7 @@ def graphFor(user, fleet_id: int, prepared=None) -> Tuple[graphModule.Graph, int
         cached = GRAPHS.get(key)
     if cached is not None and cached[0] == version and now - cached[1] < GRAPH_TTL:
         return cached[2], version
-    graph = build(user, fleet_id, prepared() if prepared is not None else None)
+    graph = build(user, fleet_id, prepared(version) if prepared is not None else None, version)
     with GRAPHS_LOCK:
         GRAPHS[key] = (version, now, graph)
         while len(GRAPHS) > GRAPH_CACHE_SIZE:
@@ -161,9 +195,9 @@ def refreshFleets(user) -> list:
     whose health view changed"""
     shared = []
 
-    def prepared():
+    def prepared(version):
         if not shared:
-            shared.append(prepare(user))
+            shared.append(prepare(user, version))
         return shared[0]
     changedFleets = []
     for fleet in Fleet.query.filter_by(user_id=user.id).order_by(Fleet.id).all():

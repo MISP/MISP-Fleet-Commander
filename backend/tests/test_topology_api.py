@@ -121,6 +121,30 @@ def test_findings_are_kept_until_a_server_changes(api, fleets, monkeypatch, noti
     assert notices == [(fleetA.id, 2)]
 
 
+def test_a_process_without_the_graph_builds_it_from_what_it_was_built_from(api, db, fleets, monkeypatch):
+    """Snapshots and health are read once per change: a process without the graph (or whose graph expired) uses what
+    the graph was built from at the same counter value, with the acknowledgements as they are now"""
+    import application.models.topology as topologyModel
+    from application import redisModel
+    from application.DBModels import HealthAck
+    from application.models.health import issuesForUser
+    user, fleetA, _, servers = fleets
+    first = api(user, 'get', f'/fleets/{fleetA.id}/topology').json
+    [issue, *_] = issuesForUser(user, server_id=servers[101].id)
+    db.session.add(HealthAck(user_id=user.id, server_id=servers[101].id, issue_id=issue['id'],
+                             issue_first_seen=issue['first_seen'], created=1))
+    db.session.commit()
+    topologyModel.forgetGraphs(user.id)
+    monkeypatch.setattr(redisModel, 'getServerInfos', lambda uuids: pytest.fail('Snapshots read again'))
+    again = api(user, 'get', f'/fleets/{fleetA.id}/topology').json
+    assert again['edges'] == first['edges']
+    counts = {node['key']: node['issues'] for node in again['nodes'] if node['kind'] != 'external'}
+    expected = {node['key']: node['issues'] for node in first['nodes'] if node['kind'] != 'external'}
+    expected[key(servers[101])] = dict(expected[key(servers[101])])
+    expected[key(servers[101])][issue['severity']] -= 1
+    assert counts == expected
+
+
 # Flow
 
 def test_a_flow_follows_the_links(api, fleets):

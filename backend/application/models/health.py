@@ -34,7 +34,9 @@ def issueServerId(issue_id) -> Optional[int]:
 
 
 def ackApplies(ack: Optional[HealthAck], issue, now: int) -> bool:
-    return ack is not None and ack.issue_first_seen == issue.first_seen and (ack.until is None or ack.until > now)
+    """`issue`: an issue, or its dictionary"""
+    firstSeen = issue.get("first_seen") if isinstance(issue, dict) else issue.first_seen
+    return ack is not None and ack.issue_first_seen == firstSeen and (ack.until is None or ack.until > now)
 
 
 def serializeAck(ack: HealthAck) -> dict:

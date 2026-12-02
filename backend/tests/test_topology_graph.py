@@ -144,3 +144,42 @@ def test_a_managed_peer_with_its_own_link_is_not_inferred_twice(app):
     g = build(server(1, users=[syncUser(10, 'b@sync.test', org(2), serverId=2)], links=[to(1, 2, pull=True)]),
               server(2, hostOrg=org(2), links=[to(2, 1, push=True, test='untested')]))
     assert not any(mechanism.kind == 'sync_user' for mechanism in g.mechanisms.values())
+
+
+def withDiagnostics(input):
+    """The server as a refresh stores it: the diagnostics of a real MISP around its sync configuration"""
+    import dataclasses
+    import json
+    from pathlib import Path
+    full = json.loads((Path(__file__).parent / 'fixtures' / 'snapshot_misp_3.0.0.json').read_text())
+    own = input.snapshot['query_result']
+    mine = {entry['setting'] for entry in own['serverSettings']['finalSettings']}
+    settings = full['query_result']['serverSettings']
+    settings['finalSettings'] = [entry for entry in settings['finalSettings'] if entry['setting'] not in mine] \
+        + own['serverSettings']['finalSettings']
+    full['query_result'].update({name: value for name, value in own.items() if name != 'serverSettings'})
+    full['timestamp'] = input.snapshot['timestamp']
+    return dataclasses.replace(input, snapshot=full)
+
+
+def test_the_map_reads_only_its_slice_of_a_snapshot(app):
+    """Built from `mapSlice` of the stored snapshots, the map is the one built from the snapshots themselves"""
+    import dataclasses
+    import json
+    from application.topology.findings import findings
+    from application.topology.graph import mapSlice
+    from application.topology.serialize import topologyDict
+    servers = [withDiagnostics(server(1, links=[to(1, 2, push=True), to(1, 3, push=True, test='unreachable')],
+                                      settings={'MISP.enableOrgBlocklisting': False,
+                                                'MISP.baseurl': 'https://misp1.test'})),
+               withDiagnostics(server(2, hostOrg=org(2), links=[to(2, 3, push=True)], omit=('orgBlocklist',))),
+               withDiagnostics(server(3, hostOrg=org(3)))]
+    sliced = [dataclasses.replace(input, snapshot=mapSlice(input.snapshot)) for input in servers]
+
+    def payload(inputs):
+        g = build(*inputs)
+        return topologyDict(g, findings(g), 0)
+    assert payload(sliced) == payload(servers)
+    assert payload(servers)['findings']['cutoffs']
+    assert len(json.dumps(sliced[0].snapshot)) * 10 < len(json.dumps(servers[0].snapshot))
+    assert mapSlice(None) is None and mapSlice({'timestamp': 1}) == {'timestamp': 1}

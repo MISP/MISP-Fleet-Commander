@@ -98,10 +98,11 @@ def getServerSyncOrgsMany(server_uuids: list) -> list:
 
 
 # Strategic View (models/topology.py): a counter per owner, bumped by every change of their servers' data; the
-# findings computed for a fleet at some value of it; the time of a fleet's last change and whether its notice is
-# scheduled
+# findings computed for a fleet at some value of it; what the owner's maps were last built from, at some value of it;
+# the time of a fleet's last change and whether its notice is scheduled
 KEY_TOPOLOGY_VERSION = 'topology-version'
 KEY_TOPOLOGY_FINDINGS = 'topology-findings'
+KEY_TOPOLOGY_INPUTS = 'topology-inputs'
 KEY_TOPOLOGY_CHANGED = 'topology-changed'
 KEY_TOPOLOGY_NOTICE = 'topology-notice'
 TOPOLOGY_FINDINGS_TTL = 3600
@@ -127,6 +128,17 @@ def getTopologyFindings(fleet_id: int, version: int) -> Optional[dict]:
     text = redisClient.get(f"{KEY_TOPOLOGY_FINDINGS}:{fleet_id}")
     entry = json.loads(text) if text is not None else None
     return entry['findings'] if isinstance(entry, dict) and entry.get('version') == version else None
+
+
+def saveTopologyInputs(user_id: int, version: int, inputs: dict, ttl: int) -> None:
+    redisClient.set(f"{KEY_TOPOLOGY_INPUTS}:{user_id}", json.dumps(dict(inputs, version=version)), ex=ttl)
+
+
+def getTopologyInputs(user_id: int, version: int) -> Optional[dict]:
+    """What the user's maps were built from, if stored at this version"""
+    text = redisClient.get(f"{KEY_TOPOLOGY_INPUTS}:{user_id}")
+    entry = json.loads(text) if text is not None else None
+    return entry if isinstance(entry, dict) and entry.get('version') == version else None
 
 
 # What the latest findings of a fleet mean for its servers' health issues (`topology/healthView.py`). Kept without
