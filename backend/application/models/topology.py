@@ -8,7 +8,12 @@ MISP anything.
 
 Every change of a server's data bumps a counter of its owner. The built graph (in this process) and the findings (in
 Redis) are kept for the counter value they were made at. Changes are also noted per fleet: a worker tells the owner
-once the fleet has been quiet for `NOTICE_DELAY` seconds (`TOPOLOGY_CHANGED`), after computing its findings."""
+once the fleet has been quiet for `NOTICE_DELAY` seconds (`TOPOLOGY_CHANGED`), after computing the findings of every
+fleet of the owner (a link of one fleet can cut off servers on the map of another).
+
+Whenever a fleet's findings are computed, what they mean for its servers' health issues is stored too (its health
+view, see `topology/healthView.py`): Needs attention reads that, and never builds a graph (the graph is built from the
+health issues). The servers whose issues it changes get their health sent again."""
 
 import math
 import threading
@@ -22,6 +27,7 @@ from application.topology import boundary as boundaryModule
 from application.topology import findings as findingsModule
 from application.topology import flow as flowModule
 from application.topology import graph as graphModule
+from application.topology import healthView as healthViewModule
 from application.topology import serialize
 
 NOTICE_DELAY = 2
@@ -74,15 +80,24 @@ GRAPHS: Dict[Tuple[int, int], tuple] = {}
 GRAPHS_LOCK = threading.Lock()
 
 
-def build(user, fleet_id: int) -> graphModule.Graph:
+def prepare(user) -> tuple:
+    """What every fleet's map of the viewer is built from: the fleet names, each server's inputs, the latest release"""
     fleets = {fleet.id: fleet.name for fleet in Fleet.query.filter_by(user_id=user.id).all()}
     servers = Server.query.filter_by(user_id=user.id).order_by(Server.id).all()
     ctx = Context.for_user(user)
-    return graphModule.build(serverInputs(user, servers, ctx), fleets, fleet_id, ctx.latest_release)
+    # Its health issues read the views as stored: building the map is what brings them up to date
+    ctx.topology_views[user.id] = healthViews(user.id, request=False)
+    return fleets, serverInputs(user, servers, ctx), ctx.latest_release
 
 
-def graphFor(user, fleet_id: int) -> Tuple[graphModule.Graph, int]:
-    """The map of the viewer's servers with `fleet_id` selected, and the change counter it reflects"""
+def build(user, fleet_id: int, prepared: Optional[tuple] = None) -> graphModule.Graph:
+    fleets, inputs, latestRelease = prepared if prepared is not None else prepare(user)
+    return graphModule.build(inputs, fleets, fleet_id, latestRelease)
+
+
+def graphFor(user, fleet_id: int, prepared=None) -> Tuple[graphModule.Graph, int]:
+    """The map of the viewer's servers with `fleet_id` selected, and the change counter it reflects. `prepared`: a
+    callable giving `prepare(user)`, for building several fleets' maps from one read of the servers"""
     version = redisModel.getTopologyVersion(user.id)
     key = (user.id, fleet_id)
     now = time.time()
@@ -90,7 +105,7 @@ def graphFor(user, fleet_id: int) -> Tuple[graphModule.Graph, int]:
         cached = GRAPHS.get(key)
     if cached is not None and cached[0] == version and now - cached[1] < GRAPH_TTL:
         return cached[2], version
-    graph = build(user, fleet_id)
+    graph = build(user, fleet_id, prepared() if prepared is not None else None)
     with GRAPHS_LOCK:
         GRAPHS[key] = (version, now, graph)
         while len(GRAPHS) > GRAPH_CACHE_SIZE:
@@ -104,14 +119,75 @@ def forgetGraphs(user_id: int) -> None:
             del GRAPHS[key]
 
 
+def findingsFor(fleet_id: int, graph: graphModule.Graph, version: int) -> Tuple[dict, bool]:
+    """The fleet's findings at this counter value (computed on a miss), and whether bringing its health view up to
+    date changed it"""
+    found = redisModel.getTopologyFindings(fleet_id, version)
+    if found is None:
+        found = findingsModule.findings(graph)
+        redisModel.saveTopologyFindings(fleet_id, version, found)
+    return found, syncHealthView(fleet_id, graph, found, version)
+
+
 def topology(user, fleet_id: int) -> dict:
     fleet = ownedFleet(user, fleet_id)
     graph, version = graphFor(user, fleet.id)
-    found = redisModel.getTopologyFindings(fleet.id, version)
-    if found is None:
-        found = findingsModule.findings(graph)
-        redisModel.saveTopologyFindings(fleet.id, version, found)
+    found, _ = findingsFor(fleet.id, graph, version)
     return serialize.topologyDict(graph, found, int(time.time()))
+
+
+# Health (Needs attention)
+
+def syncHealthView(fleet_id: int, graph: graphModule.Graph, found: dict, version: int) -> bool:
+    """Store what the fleet's findings mean for health issues, unless already stored at this counter value, and send
+    the health of the servers whose issues it changes. True when its content changed"""
+    old = redisModel.getTopologyHealth(fleet_id)
+    if old is not None and old.get('version') == version:
+        return False
+    view = healthViewModule.view(graph, found)
+    redisModel.saveTopologyHealth(fleet_id, dict(view, version=version, computed_at=int(time.time())))
+    if healthViewModule.sameContent(old, view):
+        return False
+    serverIds = healthViewModule.changedServers(old, view)
+    if serverIds:
+        from application.models.health import publishServerHealth
+        for server in Server.query.filter(Server.id.in_(serverIds)).all():
+            publishServerHealth(server)
+    return True
+
+
+def refreshFleets(user) -> list:
+    """Compute the findings and health views of every fleet of the user (from one read of their servers). The fleets
+    whose health view changed"""
+    shared = []
+
+    def prepared():
+        if not shared:
+            shared.append(prepare(user))
+        return shared[0]
+    changedFleets = []
+    for fleet in Fleet.query.filter_by(user_id=user.id).order_by(Fleet.id).all():
+        graph, version = graphFor(user, fleet.id, prepared)
+        if findingsFor(fleet.id, graph, version)[1]:
+            changedFleets.append(fleet)
+    return changedFleets
+
+
+def healthViews(user_id: Optional[int], request: bool = True) -> list:
+    """The stored health views of the user's fleets. A fleet without one (first run, Redis emptied) gets them all
+    computed in the background (unless `request` is False): its issues show once they are ready"""
+    if user_id is None:
+        return []
+    fleetIds = [fleetId for (fleetId,) in db.session.query(Fleet.id).filter_by(user_id=user_id).order_by(Fleet.id)]
+    views = redisModel.getTopologyHealthMany(fleetIds)
+    missing = [fleetId for fleetId, found in zip(fleetIds, views) if found is None]
+    if missing and request and redisModel.requestTopologyHealth(user_id):
+        try:
+            if redisModel.markTopologyChanged(missing[0], time.time()):
+                scheduleNotice(missing[0])
+        except Exception as e:
+            print(f'Could not ask for the health views of the fleets of user {user_id}: {e}')
+    return [found for found in views if found is not None]
 
 
 # Flow
@@ -266,10 +342,14 @@ def notice(fleet_id: int, emitter, now: Optional[float] = None) -> bool:
     if fleet is None:
         return False
     owner = db.session.get(User, fleet.user_id)
+    others = []
     if owner is not None:
         try:
-            topology(owner, fleet.id)
+            others = [changed for changed in refreshFleets(owner) if changed.id != fleet.id]
         except Exception as e:
             print(f'Could not prepare the Strategic View of fleet {fleet_id}: {e}')
     emitter.topology_changed(fleet)
+    # A map of another fleet whose findings changed with it reloads them
+    for other in others:
+        emitter.topology_changed(other)
     return True

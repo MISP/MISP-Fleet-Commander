@@ -878,6 +878,16 @@ def serverChangesTopology(mapper, connection, server):
         topologyModel.changedSafely(server.user_id, fleetId)
 
 
+@event.listens_for(Fleet, 'after_delete')
+def forgetDeletedFleetHealthView(mapper, connection, fleet):
+    """What its findings meant for health issues"""
+    from application import redisModel
+    try:
+        redisModel.deleteTopologyHealth(fleet.id)
+    except Exception as e:
+        print(f'Could not forget the health view of fleet {fleet.id}: {e}')
+
+
 @event.listens_for(Fleet, 'after_update')
 @event.listens_for(Fleet, 'after_delete')
 def fleetChangesTopology(mapper, connection, fleet):

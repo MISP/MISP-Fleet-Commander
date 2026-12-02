@@ -129,6 +129,37 @@ def getTopologyFindings(fleet_id: int, version: int) -> Optional[dict]:
     return entry['findings'] if isinstance(entry, dict) and entry.get('version') == version else None
 
 
+# What the latest findings of a fleet mean for its servers' health issues (`topology/healthView.py`). Kept without
+# expiry: health issues read from it must not clear because a cache expired (they would lose their first-seen time
+# and their acknowledgement). `topology-health-requested:<user>` stops a missing view being asked for again and again
+KEY_TOPOLOGY_HEALTH = 'topology-health'
+KEY_TOPOLOGY_HEALTH_REQUESTED = 'topology-health-requested'
+TOPOLOGY_HEALTH_REQUEST_TTL = 300
+
+
+def saveTopologyHealth(fleet_id: int, view: dict) -> None:
+    redisClient.set(f"{KEY_TOPOLOGY_HEALTH}:{fleet_id}", json.dumps(view))
+
+
+def getTopologyHealth(fleet_id: int) -> Optional[dict]:
+    text = redisClient.get(f"{KEY_TOPOLOGY_HEALTH}:{fleet_id}")
+    return json.loads(text) if text is not None else None
+
+
+def getTopologyHealthMany(fleet_ids: list) -> list:
+    return manyJson(KEY_TOPOLOGY_HEALTH, fleet_ids)
+
+
+def deleteTopologyHealth(fleet_id: int) -> None:
+    redisClient.delete(f"{KEY_TOPOLOGY_HEALTH}:{fleet_id}")
+
+
+def requestTopologyHealth(user_id: int) -> bool:
+    """True when the views of this user's fleets were not asked for recently (the caller asks for them)"""
+    return bool(redisClient.set(f"{KEY_TOPOLOGY_HEALTH_REQUESTED}:{user_id}", '1', nx=True,
+                                ex=TOPOLOGY_HEALTH_REQUEST_TTL))
+
+
 def markTopologyChanged(fleet_id: int, now: float) -> bool:
     """Record a change of the fleet; True when no notice is scheduled yet (the caller schedules one)"""
     redisClient.set(f"{KEY_TOPOLOGY_CHANGED}:{fleet_id}", repr(float(now)))

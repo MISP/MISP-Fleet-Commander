@@ -142,7 +142,7 @@ def test_issues_are_serializable():
         data = issue.to_dict()
         json.dumps(data)
         assert set(data) == {"id", "rule", "severity", "category", "server_id", "fleet_id", "title", "detail",
-                             "subject", "evidence", "action", "first_seen"}
+                             "subject", "evidence", "action", "first_seen", "impact", "map"}
 
 
 def test_issue_dict_is_a_copy_with_every_field():

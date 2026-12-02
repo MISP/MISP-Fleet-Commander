@@ -5,6 +5,8 @@ stable (`{rule}:{server_id}[:{subject}]`), so acknowledgements, history or alert
 
 Rules are plain functions registered with `@rule(...)`. They receive a `ServerState` and a `Context` and yield
 `Finding`s; the engine turns findings into `Issue`s. Other modules add rules the same way, without touching the engine.
+Functions registered with `@enrich_issues` then add to the issues of a server what is known beyond it (what a broken
+link cuts off on the fleet's map).
 """
 
 from dataclasses import dataclass, field
@@ -16,7 +18,8 @@ from application import redisModel
 
 SEVERITIES = ("critical", "warning", "info")
 SEVERITY_RANK = {severity: rank for rank, severity in enumerate(SEVERITIES)}
-CATEGORIES = ("availability", "version", "workers", "sync", "services", "config", "freshness", "users", "queries")
+CATEGORIES = ("availability", "version", "workers", "sync", "sharing_groups", "services", "config", "freshness", "users",
+              "queries")
 
 DEFAULT_WORKER_WARNING_THRESHOLD = 10
 DEFAULT_WORKER_DANGER_THRESHOLD = 100
@@ -35,6 +38,8 @@ class Finding:
     subject: Optional[str] = None
     evidence: dict = field(default_factory=dict)
     action: Optional[dict] = None
+    # Where the Strategic View shows it: `{fleet_id, link?, node?, finding?}`
+    map: Optional[dict] = None
 
 
 @dataclass
@@ -51,6 +56,10 @@ class Issue:
     evidence: dict = field(default_factory=dict)
     action: Optional[dict] = None
     first_seen: Optional[int] = None
+    # What it cuts off on the fleet's map (`topology/healthView.impact`); it raises the issue in the order, never its
+    # severity
+    impact: Optional[dict] = None
+    map: Optional[dict] = None
 
     def to_dict(self) -> dict:
         return {
@@ -66,6 +75,8 @@ class Issue:
             "evidence": plain_copy(self.evidence),
             "action": plain_copy(self.action),
             "first_seen": self.first_seen,
+            "impact": plain_copy(self.impact),
+            "map": plain_copy(self.map),
         }
 
 
@@ -97,6 +108,8 @@ class Context:
     organisation_findings: dict = field(default_factory=dict)
     # Saved queries watched on each owner's servers, read on first use (see `queries.checksFor`)
     saved_queries: dict = field(default_factory=dict)
+    # What each owner's fleet maps found, read on first use (see `health/topology.viewsFor`)
+    topology_views: dict = field(default_factory=dict)
 
     @classmethod
     def for_user(cls, user, now: Optional[int] = None, latest_release: Optional[str] = None) -> "Context":
@@ -186,6 +199,7 @@ class Rule:
 
 
 RULES: List[Rule] = []
+ENRICHERS: List[Callable[[List["Issue"], ServerState, Context], None]] = []
 
 
 def rule(name: str, category: str, requires_reachable: bool = True):
@@ -201,6 +215,12 @@ def rule(name: str, category: str, requires_reachable: bool = True):
         RULES.append(Rule(name=name, category=category, evaluate=fn, requires_reachable=requires_reachable))
         return fn
     return decorator
+
+
+def enrich_issues(fn):
+    """Register a function that adds to a server's issues (in place) once its rules have run"""
+    ENRICHERS.append(fn)
+    return fn
 
 
 def issue_id(rule_name: str, server_id: int, subject: Optional[str] = None) -> str:
@@ -231,6 +251,7 @@ def _runRules(rules: Iterable[Rule], state: ServerState, ctx: Context) -> List[I
                 subject=subject,
                 evidence=finding.evidence,
                 action=finding.action,
+                map=finding.map,
             ))
     return issues
 
@@ -246,6 +267,11 @@ def evaluate_state(state: ServerState, ctx: Context) -> List[Issue]:
     issues = _runRules([registered for registered in RULES if not registered.requires_reachable], state, ctx)
     if not any(is_blocking(issue) for issue in issues):
         issues += _runRules([registered for registered in RULES if registered.requires_reachable], state, ctx)
+    for enrich in ENRICHERS:
+        try:
+            enrich(issues, state, ctx)
+        except Exception as e:  # Nothing it adds is worth losing the issues for
+            print(f"Health enricher `{enrich.__name__}` failed on server {state.server.id}: {e}")
     return sort_issues(issues)
 
 
@@ -276,11 +302,19 @@ def evaluate_servers(servers: Iterable, ctx: Context) -> List[Issue]:
     return sort_issues(issues)
 
 
+def impact_weight(issue: Issue) -> tuple:
+    """How much an issue cuts off: servers, then the servers they no longer get events from"""
+    impact = issue.impact or {}
+    return len(impact.get("targets") or ()), len(impact.get("sources") or ())
+
+
 def sort_issues(issues: List[Issue]) -> List[Issue]:
-    """Most severe first, then oldest first"""
-    return sorted(issues, key=lambda issue: (SEVERITY_RANK[issue.severity],
-                                             issue.first_seen if issue.first_seen is not None else float("inf"),
-                                             issue.server_id, issue.id))
+    """Most severe first; in one severity, what cuts the most off first; then oldest first"""
+    def order(issue):
+        targets, sources = impact_weight(issue)
+        return (SEVERITY_RANK[issue.severity], -targets, -sources,
+                issue.first_seen if issue.first_seen is not None else float("inf"), issue.server_id, issue.id)
+    return sorted(issues, key=order)
 
 
 def worst_severity(issues: Iterable[Issue]) -> Optional[str]:
@@ -306,4 +340,5 @@ def ensure_rules_loaded():
         import application.health.drift  # noqa: F401  (baseline drift)
         import application.health.organisations  # noqa: F401  (organisations across a fleet)
         import application.health.queries  # noqa: F401  (saved queries)
+        import application.health.topology  # noqa: F401  (what the fleet maps find)
         _rulesLoaded = True

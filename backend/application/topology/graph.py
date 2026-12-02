@@ -750,14 +750,16 @@ def applyIssues(node: Node, issues: List[dict]) -> None:
         message = issue.get('title') or rule
         if issue.get('detail'):
             message = f"{message}: {issue['detail']}"
+        # `issue_id`: the issue a cut-off caused by this state is told on (Needs attention)
+        reason = {'code': rule, 'message': message, 'issue_id': issue.get('id')}
         if rule in WORKER_STOP_RULES and subject in (None, 'prio'):
-            wontForward.append({'state': 'wont_forward', 'code': rule, 'message': message})
+            wontForward.append(dict(reason, state='wont_forward'))
             node.wontForward = 'stopped'
         elif rule in WORKER_DELAY_RULES and subject == 'prio':
-            wontForward.append({'state': 'wont_forward', 'code': rule, 'message': message})
+            wontForward.append(dict(reason, state='wont_forward'))
             node.wontForward = node.wontForward or 'delayed'
         elif rule in OUTDATED_RULES or (rule == 'stale' and subject == 'snapshot'):
-            outdated.append({'state': 'config_outdated', 'code': rule, 'message': message})
+            outdated.append(dict(reason, state='config_outdated'))
     node.ringReasons = wontForward + outdated
     node.ring = 'wont_forward' if wontForward else 'config_outdated' if outdated else 'ok'
 

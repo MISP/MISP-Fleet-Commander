@@ -275,6 +275,14 @@ def modules(state, ctx):
                       evidence={"module": name, "status": status}, action=openTab("diagnostic"))
 
 
+def linkOnMap(server, remoteId):
+    """The link on its fleet's Strategic View (`vid`: the Connections page's ID of a link)"""
+    fleetId = getattr(server, "fleet_id", None)
+    if fleetId is None or remoteId is None:
+        return None
+    return {"fleet_id": fleetId, "link": f"{server.id}-{remoteId}"}
+
+
 @rule("sync_link", "sync")
 def syncLink(state, ctx):
     """One issue per sync link that is not `ok` (see `health/links.py`). A link that is configured but not used is
@@ -300,7 +308,7 @@ def syncLink(state, ctx):
         yield Finding(severity, title, detail, subject=remote.get("id"),
                       evidence={"remote_id": remote.get("id"), "remote_name": remote.get("name"),
                                 "remote_url": remote.get("url"), **health},
-                      action=openTab("connections"))
+                      action=openTab("connections"), map=linkOnMap(state.server, remote.get("id")))
 
 
 @rule("pending_registrations", "users")
