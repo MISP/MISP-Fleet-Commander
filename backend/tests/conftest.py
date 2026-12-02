@@ -11,6 +11,9 @@ sys.path.insert(0, str(BACKEND_DIR))
 # The live validation harness runs against MISP instances of its own (see live/README.md): collected only when
 # `MFC_LIVE_LAB` names its lab
 collect_ignore = [] if os.environ.get("MFC_LIVE_LAB") else ["live"]
+# The performance checks build a fleet of a hundred servers (see perf/README.md): collected only when `MFC_PERF` is set
+if not os.environ.get("MFC_PERF"):
+    collect_ignore.append("perf")
 
 
 @pytest.fixture(scope="session")
