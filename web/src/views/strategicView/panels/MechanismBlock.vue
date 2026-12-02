@@ -48,7 +48,7 @@
         <div v-if="open && isLink" class="details">
             <b-tabs small fill pills content-class="p-0" nav-wrapper-class="tabbar" lazy>
                 <b-tab title="Connection" active no-body>
-                    <p v-if="!connection" class="detail-note">{{ connectionsLoaded ? "Not found" : "Connection details are loading…" }}</p>
+                    <p v-if="!connection" class="detail-note">{{ connectionNote }}</p>
                     <template v-else>
                         <b-table-simple striped small class="mb-0 info-table">
                             <b-tbody>
@@ -71,7 +71,7 @@
                 </b-tab>
 
                 <b-tab title="Edit connection" no-body class="p-2">
-                    <p v-if="!connection" class="detail-note">{{ connectionsLoaded ? "Not found" : "Connection details are loading…" }}</p>
+                    <p v-if="!connection" class="detail-note">{{ connectionNote }}</p>
                     <template v-else>
                         <b-overlay :show="saveInProgress" rounded="sm">
                             <div class="form-title">General Settings</div>
@@ -129,7 +129,7 @@
                     <template #title>
                         Rules <b-badge :variant="rulesTotal > 0 ? 'primary' : 'secondary'">{{ rulesTotal }}</b-badge>
                     </template>
-                    <p v-if="!connection" class="detail-note">{{ connectionsLoaded ? "Not found" : "Connection details are loading…" }}</p>
+                    <p v-if="!connection" class="detail-note">{{ connectionNote }}</p>
                     <ConnectionRules v-else :connection="connection"></ConnectionRules>
                 </b-tab>
             </b-tabs>
@@ -202,6 +202,8 @@ export default {
             open: this.focused,
             connectionForm: {},
             saveInProgress: false,
+            // The link's connection details, fetched when its details open: "loading", "missing" or "" (asked)
+            connectionFetch: "",
         }
     },
     computed: {
@@ -257,8 +259,8 @@ export default {
         testError() {
             return this.testState.error
         },
-        connectionsLoaded() {
-            return this.connections.length > 0
+        connectionNote() {
+            return this.connectionFetch === "missing" ? "Not found" : "Connection details are loading…"
         },
         connection() {
             return this.connections.find((connection) => connection.vid == this.mechanism.vid) || null
@@ -301,6 +303,20 @@ export default {
                 this.scrollIntoView()
             }
         },
+        open: {
+            immediate: true,
+            handler(value) {
+                if (value && !this.connection) {
+                    this.fetchConnection()
+                }
+            },
+        },
+        // The map changed (a refresh, a test, an edit elsewhere): open details are brought up to date
+        mechanism(next, previous) {
+            if (this.open && previous && next.vid === previous.vid) {
+                this.fetchConnection()
+            }
+        },
     },
     mounted() {
         if (this.focused) {
@@ -308,6 +324,22 @@ export default {
         }
     },
     methods: {
+        // Only this link's details: the whole fleet's would take seconds on a large fleet
+        fetchConnection() {
+            if (!this.isLink || !this.ownerServerId || this.connectionFetch === "loading") {
+                return
+            }
+            this.connectionFetch = "loading"
+            const vid = this.mechanism.vid
+            this.$store.dispatch("connections/getConnection", {
+                source: { id: this.ownerServerId },
+                destination: { Server: { id: this.mechanism.link_id } },
+            }).then(() => {
+                this.connectionFetch = this.mechanism.vid === vid && !this.connection ? "missing" : ""
+            }).catch(() => {
+                this.connectionFetch = "missing"
+            })
+        },
         reasonIcon(level) {
             if (level === "broken" || level === "critical") {
                 return "fa-times-circle"

@@ -146,15 +146,20 @@ const mutations = {
         })
         state.all = connections
     },
+    // Replaces the link, or adds it when not loaded yet (the Strategic View fetches only the links it shows)
     setConnection(state, connection) {
+        if (!connection || connection.vid === undefined) {
+            return
+        }
         for (let i = 0; i < state.all.length; i++) {
             if (state.all[i].vid == connection.vid) {
                 // keep the row expanded when its data is refreshed
                 connection._showDetails = state.all[i]._showDetails
                 Vue.set(state.all, i, connection)
-                break
+                return
             }
         }
+        state.all.push(connection)
     },
 }
 

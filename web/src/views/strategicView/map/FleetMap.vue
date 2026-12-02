@@ -125,9 +125,20 @@ export default {
             this.index = indexTopology(topology)
             this.labels = displayLabels(topology)
             this.managedKeys = new Set(topology.nodes.filter((node) => node.kind === "managed").map((node) => node.key))
+            // Every node pinned: Pivotick would still run its opening cool-down (about 45 frames) before it is ready,
+            // with nothing to move. Ended at its first tick; later runs (a drag, Re-arrange) go on as usual
+            let coolOpening = hasSaved
             const options = graphOptions({
                 pinned: hasSaved,
                 callbacks: this.callbacks(),
+                simulationCallbacks: {
+                    onTick: () => {
+                        if (coolOpening) {
+                            coolOpening = false
+                            this.settleNow()
+                        }
+                    },
+                },
                 tooltip: (element) => this.tooltip(element),
                 hullLabel: () => this.hullLabel,
                 managedKeys: this.managedKeys,
@@ -150,6 +161,12 @@ export default {
             this.readyTimer = setTimeout(finish, READY_FALLBACK_MS)
         },
         onReady(hasSaved, added) {
+            // Laid out once, then pinned: Pivotick's automatic tuning would reheat the simulation after each change of
+            // the graph (the hull added next, a server arriving later), ticking for seconds with nothing to move
+            const simulation = this.graph.simulation
+            if (simulation && typeof simulation.disableAutoPhysics === "function") {
+                simulation.disableAutoPhysics()
+            }
             if (!hasSaved) {
                 // Laid out by Pivotick: the outside nodes move to the ring around the managed servers, then all is pinned
                 const settled = settleOutside(this.currentPositions(), this.drawn)
@@ -159,6 +176,8 @@ export default {
                 this.$emit("positions", { positions: added, replace: false })
             }
             this.addHull()
+            // Opening the hull warms the simulation again (about 50 frames over pinned nodes)
+            this.settleNow()
             this.busy = ""
             this.ready = true
             this.$nextTick(() => {
@@ -173,6 +192,14 @@ export default {
                 this.applySelection()
                 this.$emit("ready")
             })
+        },
+        // End the simulation's current run at its next tick, the way a run ends by itself (heat 0): its frame loop
+        // keeps going, so a drag still moves and redraws its node (stopping the simulation would end the loop too)
+        settleNow() {
+            const simulation = this.graph && this.graph.simulation
+            if (simulation && typeof simulation.reheat === "function") {
+                simulation.reheat(0)
+            }
         },
         teardown() {
             clearTimeout(this.readyTimer)
@@ -201,11 +228,12 @@ export default {
                 },
             }
         },
-        // The zoom, for the CSS that keeps the hull's chip one size on screen whatever the zoom
+        // The zoom, for the CSS that keeps the hull's chip one size on screen whatever the zoom. Set on the chips' layer
+        // only: on an element holding the whole map, each zoom step would restyle every node, edge and label
         trackZoom(k) {
-            const canvas = this.$refs.canvas
-            if (canvas && Number.isFinite(k) && k > 0) {
-                canvas.style.setProperty("--fleet-map-zoom", String(k))
+            const chips = this.$refs.canvas && this.$refs.canvas.querySelector("g.pvt-group-chips")
+            if (chips && Number.isFinite(k) && k > 0) {
+                chips.style.setProperty("--fleet-map-zoom", String(k))
             }
         },
         // Hull around the managed servers: a Simplify group, opened as soon as it exists

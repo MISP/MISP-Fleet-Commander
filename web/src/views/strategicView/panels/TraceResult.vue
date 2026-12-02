@@ -35,7 +35,7 @@
                 <i class="fas fa-magnifying-glass lead-icon" aria-hidden="true"></i>
                 <div>
                     <b>No server you manage holds this event</b>
-                    <p v-if="counts && counts.failed > 0" class="muted-note">{{ plural(counts.failed, "server") }} couldn't be asked.</p>
+                    <p v-if="counts && counts.failed > 0" class="muted-note">{{ failedNote }}</p>
                 </div>
             </div>
         </section>
@@ -387,8 +387,18 @@ export default {
                 { id: "unexplained", label: "Unseen way", title: "Holds it, by a way the map can't see", count: states.unexplained },
                 { id: "there", label: "Holds it", title: "Holds it", count: states.there + states.origin + states.entry },
                 { id: "unsure", label: "Can't tell", title: "Couldn't be asked, or can't tell", count: states.unsure + states.failed + states.not_asked },
+                { id: "elsewhere", label: "Other fleets", title: "Asked in your other fleets: see below", count: this.offMapServers },
             ]
             return all.filter((chip) => chip.count > 0)
+        },
+        // Servers of the viewer's other fleets asked by this trace (not on this map)
+        offMapServers() {
+            return this.view ? this.view.offMap.reduce((sum, group) => sum + group.servers.length, 0) : 0
+        },
+        failedNote() {
+            const elsewhere = this.view ? this.view.offMap.reduce((sum, group) => sum + group.failed, 0) : 0
+            const text = `${plural(this.counts.failed, "server")} couldn't be asked`
+            return elsewhere > 0 ? `${text}, ${elsewhere} of them in your other fleets.` : `${text}.`
         },
         sections() {
             const lists = this.lists
@@ -643,6 +653,7 @@ export default {
 .d-unexplained { background: #29235c; }
 .d-missing { background: #dc3545; }
 .d-unsure, .d-absent { background: #adb5bd; }
+.d-elsewhere { border: 1.5px solid #6c757d; }
 
 .tone-missing .block-title, .tone-missing .head-icon { color: #b02a37; }
 .tone-older .block-title, .tone-older .head-icon { color: #8a5a00; }

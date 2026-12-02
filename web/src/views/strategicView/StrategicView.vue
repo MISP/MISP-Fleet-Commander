@@ -127,7 +127,21 @@
                 </div>
             </header>
             <transition :name="columnTransition" mode="out-in">
-                <div v-if="!selectedId && lens === 'flow'" key="flow" ref="overviewScroll" class="sv-column-body" @scroll.passive="overviewScroll = $event.target.scrollTop">
+                <div v-if="!topology && loading" key="loading" class="sv-column-body" role="status" aria-label="Loading">
+                    <div class="sv-skeleton" aria-hidden="true">
+                        <span class="w-40"></span>
+                        <span class="w-90"></span>
+                        <span class="w-70"></span>
+                        <span class="sv-skeleton-block"></span>
+                        <span class="w-50"></span>
+                        <span class="w-80"></span>
+                        <span class="w-60"></span>
+                    </div>
+                </div>
+                <div v-else-if="topology && !hasServers" key="empty" class="sv-column-body">
+                    <p class="sv-column-note">No servers in this fleet yet. Once it has some, this column sums up how data flows between them, what crosses the edge of what you manage, and what doesn't get through.</p>
+                </div>
+                <div v-else-if="!selectedId && lens === 'flow'" key="flow" ref="overviewScroll" class="sv-column-body" @scroll.passive="overviewScroll = $event.target.scrollTop">
                     <div v-if="topology" class="sv-flow-kinds" role="radiogroup" aria-label="What to trace">
                         <button
                             v-for="kind in flowKinds"
@@ -622,7 +636,6 @@ export default {
                 this.loading = false
             }
             this.$store.dispatch("servers/fetchServers", { force: false }).catch(() => {})
-            this.$store.dispatch("connections/getConnections", { init_only: true }).catch(() => {})
         },
         // A change announced by the backend: the map restyles in place (positions stay)
         async reload() {
@@ -650,7 +663,6 @@ export default {
             } finally {
                 this.reloading = false
             }
-            this.$store.dispatch("connections/getConnections", {}).catch(() => {})
             if (this.reloadQueued) {
                 this.reloadQueued = false
                 this.reload()
@@ -843,6 +855,7 @@ export default {
                 return
             }
             if (this.flowQuery && this.index.nodes.has(this.flowQuery.source)) {
+                this.revealFlowSource()
                 this.scheduleFlow(0)
                 return
             }
@@ -857,11 +870,23 @@ export default {
             this.setFlowQuery(restored || (source ? emptyQuery(source) : null))
         },
         setFlowQuery(query) {
+            const before = this.flowQuery
             this.flowQuery = query
             if (query && this.topology) {
                 store("sessionStorage", FLOW_KEY + this.topology.fleet_id, JSON.stringify(query))
             }
+            if (query && (!before || before.source !== query.source)) {
+                this.revealFlowSource()
+            }
             this.scheduleFlow(FLOW_DELAY)
+        },
+        // Where the event starts stays in view (the map may still be zoomed on an earlier selection)
+        revealFlowSource() {
+            this.$nextTick(() => {
+                if (this.lens === "flow" && this.flowQuery && this.$refs.map) {
+                    this.$refs.map.reveal(this.flowQuery.source)
+                }
+            })
         },
         setFlowMode(mode) {
             if (this.flowQuery && mode !== this.flowQuery.mode) {
@@ -1669,6 +1694,43 @@ export default {
     padding: 16px;
     font-size: 0.8125rem;
     color: #616263;
+}
+
+/* The column while the map loads */
+.sv-skeleton {
+    display: grid;
+    gap: 10px;
+    padding: 16px;
+}
+
+.sv-skeleton span {
+    display: block;
+    height: 12px;
+    border-radius: 4px;
+    background: linear-gradient(90deg, #eef1f4 25%, #f7f8fa 40%, #eef1f4 55%);
+    background-size: 300% 100%;
+    animation: sv-shimmer 1.4s ease-in-out infinite;
+}
+
+.sv-skeleton .sv-skeleton-block {
+    height: 56px;
+    margin: 6px 0;
+}
+
+.sv-skeleton .w-40 { width: 40%; }
+.sv-skeleton .w-50 { width: 50%; }
+.sv-skeleton .w-60 { width: 60%; }
+.sv-skeleton .w-70 { width: 70%; }
+.sv-skeleton .w-80 { width: 80%; }
+.sv-skeleton .w-90 { width: 90%; }
+
+@keyframes sv-shimmer {
+    from { background-position: 100% 0; }
+    to { background-position: 0 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sv-skeleton span { animation: none; }
 }
 
 /* What the Flow lens traces: an event like this one, or a real event */
