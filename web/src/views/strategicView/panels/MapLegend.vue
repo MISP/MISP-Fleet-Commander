@@ -22,6 +22,7 @@
 import { COLORS } from "../map/mapModel"
 import { FLOW_COLORS as F } from "../map/flowModel"
 import { BOUNDARY_COLORS as B } from "../map/boundaryModel"
+import { TRACE_COLORS as T } from "../map/traceModel"
 
 const C = COLORS
 
@@ -99,6 +100,46 @@ const FLOW_GROUPS = [
     },
 ]
 
+// A node with the trace's corner badge: a small disc holding a white glyph drawn in SVG
+const GLYPHS = {
+    check: `<path d="M21.9,3.1 L23.4,4.6 L26.2,1.6" fill="none" stroke="#fff" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>`,
+    cross: `<path d="M22.4,1.4 L25.6,4.6 M25.6,1.4 L22.4,4.6" stroke="#fff" stroke-width="1.3" stroke-linecap="round"/>`,
+    clock: `<circle cx="24" cy="3" r="2.3" fill="none" stroke="#fff" stroke-width="0.9"/><path d="M24,1.8 L24,3 L25,3.6" fill="none" stroke="#fff" stroke-width="0.9" stroke-linecap="round"/>`,
+    route: `<path d="M22,4.8 C23.6,4.8 22.4,1.2 26,1.2" fill="none" stroke="#fff" stroke-width="1.2" stroke-linecap="round"/>`,
+    ban: `<circle cx="24" cy="3" r="2.3" fill="none" stroke="#fff" stroke-width="1"/><path d="M22.4,4.6 L25.6,1.4" stroke="#fff" stroke-width="1"/>`,
+    plane: `<path d="M21.8,3.2 L26.4,1.2 L24.6,5 L24,3.6 Z" fill="#fff"/>`,
+}
+
+function marked(fill, ring, width, opacity, color, glyph) {
+    return node(fill, ring, width, opacity, `<circle cx="24" cy="3" r="4.2" fill="${color}" stroke="#fff"/>${GLYPHS[glyph]}`)
+}
+
+const TRACE_GROUPS = [
+    {
+        title: "Servers in this trace",
+        rows: [
+            { label: "Created here", svg: marked(F.source, F.sourceRing, 2.6, 1, F.source, "plane") },
+            { label: "Holds it", svg: marked(T.thereFill, T.there, 2.4, 1, T.there, "check") },
+            { label: "Holds an older version", svg: marked(T.olderFill, T.older, 2.4, 1, T.older, "clock") },
+            { label: "By a way the map can't see", svg: marked(T.unexplainedFill, T.unexplained, 2.4, 1, T.unexplained, "route") },
+            { label: "Should hold it, doesn't", svg: marked(T.missingFill, T.missing, 2.4, 1, T.missing, "cross") },
+            { label: "On its event blocklist", svg: marked("#fff", C.indigo, 2.2, 1, T.quiet, "ban") },
+            { label: "Doesn't hold it", svg: node("#fff", C.indigo, 2.2, 0.45) },
+            { label: "Should get it, not asked", svg: node("#fff", T.there, 2, 1) },
+        ],
+    },
+    {
+        title: "Edges, from where it was created",
+        rows: [
+            { label: "Carries the event", svg: flow(F.reached, 2.4, 1, false, false) },
+            { label: "May carry it", svg: flow(F.maybe, 2, 1, true, false) },
+            { label: "Stopped by link health", svg: stop(F.cutOff, 2.6) },
+            { label: "Stopped by a rule", svg: stop(F.stopRule, 1.8) },
+            { label: "Would carry with links working", svg: flow(F.cutOff, 1.6, 0.55, true, false) },
+        ],
+    },
+]
+
 // A leaving edge with its filters drawn as a small hollow diamond at the sender
 function gated(color, width) {
     return `<path d="M5,4.6 L8.4,8 L5,11.4 L1.6,8 Z" fill="#fff" stroke="${color}" stroke-width="1.4"/>`
@@ -148,11 +189,17 @@ export default {
             if (this.lens === "flow") {
                 return FLOW_GROUPS
             }
+            if (this.lens === "trace") {
+                return TRACE_GROUPS
+            }
             return this.lens === "boundary" ? BOUNDARY_GROUPS : GROUPS
         },
         note() {
             if (this.lens === "flow") {
                 return "Bar = the event stops before this server."
+            }
+            if (this.lens === "trace") {
+                return "Fill = what the server holds; edges = what the configuration predicts."
             }
             return this.lens === "boundary" ? "Diamond = filters at the sender." : "Arrow = direction of data flow."
         },

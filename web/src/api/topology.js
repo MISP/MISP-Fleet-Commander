@@ -21,6 +21,14 @@ export default {
     flow(fleetID, query) {
         return request(common.getClient().post(`/fleets/${fleetID}/flow`, query))
     },
+    // Look a real event up on every server of the viewer, as a job of kind `event_trace` → `{job_id, job}`
+    trace(fleetID, uuid) {
+        return request(common.getClient().post(`/fleets/${fleetID}/trace`, { uuid }))
+    },
+    // The viewer's latest traces, newest first (the jobs API) → `{jobs, total, …}`
+    recentTraces(limit = 5) {
+        return request(common.getClient().get("/jobs", { params: { kind: "event_trace", limit } }))
+    },
     // What crosses the edge of the servers the viewer manages → `{crossings, borders, off_map}`
     boundary(fleetID) {
         return request(common.getClient().get(`/fleets/${fleetID}/boundary`))

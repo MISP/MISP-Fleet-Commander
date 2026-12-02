@@ -22,9 +22,11 @@ import {
     EDGE_STATE_LABEL as BOUNDARY_EDGE_LABEL, NODE_STATE_LABEL as BOUNDARY_NODE_LABEL, OUTSIDE_KINDS, boundaryEdgeSignature, boundaryEdgeVisual,
     boundaryNodeSignature, live,
 } from "./boundaryModel"
+import { TRACE_STATE_LABEL, copyText, traceNodeSignature } from "./traceModel"
 import { completePositions, settleOutside } from "./layoutPlacement"
 import {
     boundaryEdgeStyle, boundaryNodeStyle, edgeStyle, flowEdgeStyle, flowNodeStyle, graphOptions, nodeStyle, rawEdge, rawGraph, rawNode,
+    traceNodeStyle,
 } from "./pivotickAdapter"
 
 const HULL_RULE = {
@@ -63,8 +65,9 @@ export default {
         selectedId: { type: String, default: null },
         // What stays bright: {nodes: Set, edges: Set} (a finding, a flow); it wins over the selection's neighbourhood
         focus: { type: Object, default: null },
-        // A lens drawn over the map: a flow (flowModel's analyseFlow: {status, edgeStates, nodes}) or the boundary
-        // (boundaryModel's analyseBoundary: {kind: "boundary", nodeStates, edgeStates, byNode}); null = base map
+        // A lens drawn over the map: a flow (flowModel's analyseFlow: {status, edgeStates, nodes}), a real event's
+        // trace (traceModel's analyseTrace: {kind: "trace", status, blocked, byKey, edgeStates as a flow's}) or the
+        // boundary (boundaryModel's analyseBoundary: {kind: "boundary", nodeStates, edgeStates, byNode}); null = base map
         overlay: { type: Object, default: null },
         hullLabel: { type: String, default: "" },
         // Pixels of the canvas covered by floating controls: fitting and revealing keep clear of them
@@ -355,6 +358,11 @@ export default {
                 const state = overlay.nodeStates.get(node.key) || "inside"
                 return { signature: boundaryNodeSignature(node, degree, label, state), style: () => boundaryNodeStyle(node, degree, label, state) }
             }
+            if (overlay && overlay.kind === "trace") {
+                const state = overlay.status.get(node.key) || "outside"
+                const blocked = overlay.blocked.has(node.key)
+                return { signature: traceNodeSignature(node, degree, label, state, blocked), style: () => traceNodeStyle(node, degree, label, state, blocked) }
+            }
             if (overlay) {
                 const state = overlay.status.get(node.key) || "unreached"
                 return { signature: flowNodeSignature(node, degree, label, state), style: () => flowNodeStyle(node, degree, label, state) }
@@ -559,6 +567,10 @@ export default {
                     box.appendChild(this.boundaryTipLine(id, node))
                     return box
                 }
+                if (this.overlay && this.overlay.kind === "trace") {
+                    box.appendChild(this.traceTipLine(id))
+                    return box
+                }
                 if (this.overlay) {
                     box.appendChild(this.flowTipLine(id))
                     return box
@@ -623,6 +635,22 @@ export default {
                 parts.push(`${out} out, ${mine.length - out} in`)
             }
             return el("div", `fleet-map-tip-state fleet-map-tip-boundary-${state}`, parts.join(" · "))
+        },
+        // "Holds it · Synced copy · published · All communities" / "Should hold it, doesn't · on its event blocklist"
+        traceTipLine(key) {
+            const state = this.overlay.status.get(key) || "outside"
+            const answer = this.overlay.byKey.get(key)
+            const parts = [TRACE_STATE_LABEL[state]]
+            if (state === "older" && answer && answer.copy && Number.isFinite(answer.copy.timestamp)) {
+                parts.push(`version of ${new Date(answer.copy.timestamp * 1000).toLocaleString()}`)
+            } else if (answer && answer.state === "present") {
+                parts.push(copyText(answer.copy))
+            } else if (this.overlay.blocked.has(key)) {
+                parts.push("on its event blocklist")
+            } else if (state === "failed" && answer && answer.summary) {
+                parts.push(answer.summary)
+            }
+            return el("div", `fleet-map-tip-state fleet-map-tip-trace-${state}`, parts.join(" · "))
         },
         // "Reached · 2 hops · at the next pull"
         flowTipLine(key) {
@@ -787,6 +815,35 @@ export default {
 }
 
 .fleet-map-tip-flow-unreached {
+    color: #616263;
+}
+
+.fleet-map-tip-trace-origin,
+.fleet-map-tip-trace-entry,
+.fleet-map-tip-trace-there,
+.fleet-map-tip-trace-expected {
+    color: #1d71b8;
+}
+
+.fleet-map-tip-trace-older {
+    color: #9a6b00;
+}
+
+.fleet-map-tip-trace-unexplained {
+    color: #29235c;
+}
+
+.fleet-map-tip-trace-missing {
+    color: #b52a37;
+}
+
+.fleet-map-tip-trace-absent,
+.fleet-map-tip-trace-unsure,
+.fleet-map-tip-trace-failed,
+.fleet-map-tip-trace-asking,
+.fleet-map-tip-trace-not_asked,
+.fleet-map-tip-trace-expected_maybe,
+.fleet-map-tip-trace-outside {
     color: #616263;
 }
 

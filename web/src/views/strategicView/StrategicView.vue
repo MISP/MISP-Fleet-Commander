@@ -10,7 +10,7 @@
                 :positions="savedPositions"
                 :selected-id="selectedId"
                 :focus="mapFocus"
-                :overlay="flowView || boundaryView"
+                :overlay="flowView || traceView || boundaryView"
                 :hull-label="hullLabel"
                 :insets="insets"
                 @select="selectFromMap"
@@ -109,7 +109,7 @@
                 <button type="button" title="Fit the map" aria-label="Fit the map" @click="$refs.map.fit(true)"><i class="fas fa-expand" aria-hidden="true"></i></button>
             </div>
 
-            <MapLegend v-if="mapReady" class="sv-legend" :lens="lens"></MapLegend>
+            <MapLegend v-if="mapReady" class="sv-legend" :lens="legendLens"></MapLegend>
         </section>
 
         <aside class="sv-column" aria-label="Details">
@@ -128,7 +128,43 @@
             </header>
             <transition :name="columnTransition" mode="out-in">
                 <div v-if="!selectedId && lens === 'flow'" key="flow" ref="overviewScroll" class="sv-column-body" @scroll.passive="overviewScroll = $event.target.scrollTop">
-                    <template v-if="topology && flowQuery">
+                    <div v-if="topology" class="sv-flow-kinds" role="radiogroup" aria-label="What to trace">
+                        <button
+                            v-for="kind in flowKinds"
+                            :key="kind.value"
+                            type="button"
+                            role="radio"
+                            :aria-checked="flowKind === kind.value ? 'true' : 'false'"
+                            :class="['sv-flow-kind', { active: flowKind === kind.value }]"
+                            :title="kind.title"
+                            @click="setFlowKind(kind.value)"
+                        ><i :class="kind.icon" aria-hidden="true"></i> {{ kind.label }}</button>
+                    </div>
+                    <template v-if="topology && flowKind === 'real'">
+                        <TraceForm
+                            :job="traceJob"
+                            :starting="traceStarting"
+                            :cancelling="traceCancelling"
+                            :error="traceError"
+                            @trace="startTrace"
+                            @cancel="cancelTrace"
+                            @open="openTrace"
+                        ></TraceForm>
+                        <TraceResult
+                            v-if="traceView"
+                            :topology="topology"
+                            :view="traceView"
+                            :answers="traceAnswers"
+                            :origin="traceOrigin"
+                            :job="traceJob"
+                            :predicting="tracePredicting"
+                            :prediction-error="tracePredictionError"
+                            @select="selectFromPanel"
+                            @pick-origin="pickTraceOrigin"
+                            @switch-fleet="switchFleet"
+                        ></TraceResult>
+                    </template>
+                    <template v-else-if="topology && flowQuery">
                         <FlowForm
                             :topology="topology"
                             :query="flowQuery"
@@ -182,6 +218,24 @@
                         @select="selectFromPanel"
                         @trace="traceFrom"
                     ></BoundarySelection>
+                    <TraceSelection
+                        v-if="traceView && selectedNode"
+                        :key="`trace:${selectedId}`"
+                        :topology="topology"
+                        :view="traceView"
+                        :selected-id="selectedId"
+                        @select="selectFromPanel"
+                    ></TraceSelection>
+                    <FlowSelection
+                        v-if="traceView && traceView.flow && selectedEdge"
+                        :key="`trace-flow:${selectedId}`"
+                        :topology="topology"
+                        :view="traceView.flow"
+                        :result="traceHealth"
+                        :query="traceFlowQuery"
+                        :selected-id="selectedId"
+                        @select="selectFromPanel"
+                    ></FlowSelection>
                     <FlowSelection
                         v-if="lens === 'flow' && flowView"
                         :key="`flow:${selectedId}`"
@@ -208,7 +262,7 @@
                         :key="selectedId"
                         :topology="topology"
                         :node-key="selectedId"
-                        :traceable="lens !== 'flow' || !flowQuery || flowQuery.source !== selectedId"
+                        :traceable="lens !== 'flow' || flowKind === 'real' || !flowQuery || flowQuery.source !== selectedId"
                         :highlighted-findings="impactFindings"
                         @select="selectFromPanel"
                         @locate="locate"
@@ -234,6 +288,7 @@ import FleetMap from "@/views/strategicView/map/FleetMap.vue"
 import { KIND_LABEL, allFindings, edgeImpact, edgeOfLink, findingFocus, findingsFocus, indexTopology, searchNodes, serverImpact } from "@/views/strategicView/map/mapModel"
 import { analyseFlow, apiQuery, defaultSource, emptyQuery, flowFocus, pathTo, queryReady, restoreQuery, withSource } from "@/views/strategicView/map/flowModel"
 import { FILTERS as BOUNDARY_FILTERS, analyseBoundary, boundaryFocus, selectionFocus } from "@/views/strategicView/map/boundaryModel"
+import { TRACE_KEY, analyseTrace, jobFinished, traceAnswers, traceFocus, traceOrigin, tracePath, traceQuery as traceFlowBody } from "@/views/strategicView/map/traceModel"
 import OverviewSection from "@/views/strategicView/panels/OverviewSection.vue"
 import BoundarySummary from "@/views/strategicView/panels/BoundarySummary.vue"
 import BoundarySelection from "@/views/strategicView/panels/BoundarySelection.vue"
@@ -241,6 +296,9 @@ import FlowForm from "@/views/strategicView/panels/FlowForm.vue"
 import FlowResult from "@/views/strategicView/panels/FlowResult.vue"
 import FlowSelection from "@/views/strategicView/panels/FlowSelection.vue"
 import FindingsSection from "@/views/strategicView/panels/FindingsSection.vue"
+import TraceForm from "@/views/strategicView/panels/TraceForm.vue"
+import TraceResult from "@/views/strategicView/panels/TraceResult.vue"
+import TraceSelection from "@/views/strategicView/panels/TraceSelection.vue"
 import NodePanel from "@/views/strategicView/panels/NodePanel.vue"
 import LinkPanel from "@/views/strategicView/panels/LinkPanel.vue"
 import MapLegend from "@/views/strategicView/panels/MapLegend.vue"
@@ -258,6 +316,11 @@ const LENSES = [
     { value: "boundary", label: "Boundary", icon: "far fa-object-ungroup", title: "What crosses the edge of the servers you manage, and through which filters" },
 ]
 const LENS_VALUES = LENSES.map((entry) => entry.value)
+// The Flow lens traces an event like this one (nothing is asked from the servers), or a real event found by its UUID
+const FLOW_KINDS = [
+    { value: "what_if", label: "What if", icon: "fas fa-flask", title: "Where an event like this would go: nothing is asked from the servers" },
+    { value: "real", label: "Real event", icon: "fas fa-satellite-dish", title: "Look an event up by its UUID on every server you manage, and compare with where it should be" },
+]
 
 // Browser storage is a convenience: private windows and blocked site data make it throw
 function stored(storage, key) {
@@ -289,6 +352,9 @@ export default {
         FlowForm,
         FlowResult,
         FlowSelection,
+        TraceForm,
+        TraceResult,
+        TraceSelection,
         NodePanel,
         LinkPanel,
         MapLegend,
@@ -332,6 +398,19 @@ export default {
             boundaryLoading: false,
             boundaryError: "",
             boundaryFilter: "all",
+            // A real event looked up on every server (a job the jobs store keeps current), the copy it is traced from
+            // when the viewer picked one, and the engine's answers from there ("as configured" and "as they are now")
+            flowKinds: FLOW_KINDS,
+            flowKind: "what_if",
+            traceJobId: null,
+            traceOriginChoice: null,
+            traceHealth: null,
+            traceConfig: null,
+            tracePredicting: false,
+            tracePredictionError: "",
+            traceStarting: false,
+            traceCancelling: false,
+            traceError: "",
         }
     },
     // Not reactive on purpose; set before the immediate fleet watcher runs `load()`
@@ -344,6 +423,7 @@ export default {
         this.flowTimer = null
         this.flowToken = 0
         this.boundaryToken = 0
+        this.traceToken = 0
     },
     computed: {
         ...mapState({
@@ -370,7 +450,7 @@ export default {
         // The deep link in the URL (see focusFromRoute), as one value: a URL carrying a link and a finding is applied once
         routeFocusKey() {
             const query = this.$route.query
-            return [query.link, query.node, query.finding].map(value => value || "").join("|")
+            return [query.link, query.node, query.finding, query.trace].map(value => value || "").join("|")
         },
         activeFinding() {
             return this.topology && this.findingId ? allFindings(this.topology).find(f => f.id === this.findingId) || null : null
@@ -379,10 +459,46 @@ export default {
             return this.activeFinding ? findingFocus(this.topology, this.activeFinding, this.index) : null
         },
         flowView() {
-            if (this.lens !== "flow" || !this.topology || !this.flowResult) {
+            if (this.lens !== "flow" || this.flowKind === "real" || !this.topology || !this.flowResult) {
                 return null
             }
             return analyseFlow(this.topology, this.flowResult, this.flowCompare, this.index)
+        },
+        traceJob() {
+            return this.traceJobId ? this.$store.getters["jobs/job"](this.traceJobId) : null
+        },
+        traceAnswers() {
+            return traceAnswers(this.traceJob)
+        },
+        traceOrigin() {
+            if (!this.traceJob || !this.topology) {
+                return null
+            }
+            return traceOrigin(this.traceAnswers, this.topology, this.traceOriginChoice, jobFinished(this.traceJob))
+        },
+        // The flow question for the event as its origin holds it (null while the origin is unknown, or its copy can't
+        // be read), as text: the prediction is asked again only when it changes
+        traceRequest() {
+            const origin = this.traceOrigin
+            if (!origin || origin.serverId === null) {
+                return null
+            }
+            const body = traceFlowBody(this.traceAnswers.get(origin.serverId), "config")
+            return body ? JSON.stringify(body) : null
+        },
+        traceView() {
+            if (this.lens !== "flow" || this.flowKind !== "real" || !this.topology || !this.traceJob) {
+                return null
+            }
+            return analyseTrace(this.topology, this.traceAnswers, this.traceOrigin, this.traceHealth, this.traceConfig, this.index)
+        },
+        // What FlowSelection needs to name the traced event on an edge
+        traceFlowQuery() {
+            const query = this.traceHealth && this.traceHealth.query
+            return query ? { source: query.source, distribution: query.distribution, sharingGroup: query.sharing_group || null } : null
+        },
+        legendLens() {
+            return this.lens === "flow" && this.flowKind === "real" ? "trace" : this.lens
         },
         boundaryView() {
             if (this.lens !== "boundary" || !this.topology || !this.boundary) {
@@ -393,6 +509,12 @@ export default {
         // What stays bright: in Flow, the event's way (to the selection when there is one); in Boundary, what crosses
         // (the selection's crossings, or those the column's filter keeps); else a finding
         mapFocus() {
+            if (this.lens === "flow" && this.flowKind === "real") {
+                if (!this.traceView) {
+                    return null
+                }
+                return this.selectedId ? tracePath(this.traceView, this.selectedId, this.index) : traceFocus(this.traceView, this.topology, this.index)
+            }
             if (this.lens === "flow") {
                 if (!this.flowView) {
                     return null
@@ -476,6 +598,7 @@ export default {
             this.impactFindings = null
             this.focusMechanism = null
             this.resetFlow()
+            this.resetTrace()
             this.resetBoundary()
             this.flushPositions()
             try {
@@ -709,6 +832,10 @@ export default {
             if (!this.topology) {
                 return
             }
+            if (this.flowKind === "real") {
+                this.restoreTrace()
+                return
+            }
             const selected = this.selectedNode && this.selectedNode.kind === "managed" ? this.selectedNode.key : null
             if (selected) {
                 this.select(null)
@@ -744,6 +871,7 @@ export default {
         // "Trace an event" of a server's panel
         traceFrom(key) {
             this.select(null)
+            this.useFlowKind("what_if")
             this.setFlowQuery(withSource(this.flowQuery, key, this.index))
             this.setLens("flow")
         },
@@ -751,6 +879,7 @@ export default {
         traceQuery(query) {
             this.findingId = null
             this.select(null)
+            this.useFlowKind("what_if")
             this.setFlowQuery(query)
             this.setLens("flow")
         },
@@ -765,6 +894,10 @@ export default {
         },
         // The map changed: the source may be gone, or its sharing group; otherwise the same event is traced again
         refreshFlow() {
+            if (this.lens === "flow" && this.flowKind === "real") {
+                this.runTracePrediction()
+                return
+            }
             if (this.lens !== "flow" || !this.flowQuery) {
                 return
             }
@@ -829,6 +962,192 @@ export default {
             }
         },
 
+        // ---- The real event: looked up on every server as a job, laid over what the engine predicts from its origin
+        // The Flow lens's kind: what if / real event, remembered per fleet in this tab with the trace shown
+        setFlowKind(kind) {
+            if (kind === this.flowKind) {
+                return
+            }
+            this.select(null)
+            this.useFlowKind(kind)
+            if (this.lens === "flow") {
+                this.startFlow()
+            }
+        },
+        useFlowKind(kind) {
+            this.flowKind = kind === "real" ? "real" : "what_if"
+            if (this.flowKind === "real") {
+                this.flowToken += 1
+                clearTimeout(this.flowTimer)
+                this.flowLoading = false
+            }
+            this.keepTrace()
+        },
+        // Keyed by the fleet being loaded: `load()` reads it before the new fleet's topology arrives
+        keptTrace() {
+            if (this.loadedFleet === null) {
+                return null
+            }
+            try {
+                const kept = JSON.parse(stored("sessionStorage", TRACE_KEY + this.loadedFleet) || "null")
+                return kept && typeof kept === "object" ? kept : null
+            } catch (error) {
+                return null
+            }
+        },
+        keepTrace() {
+            if (this.loadedFleet !== null) {
+                store("sessionStorage", TRACE_KEY + this.loadedFleet, JSON.stringify({
+                    kind: this.flowKind, job_id: this.traceJobId, origin: this.traceOriginChoice,
+                }))
+            }
+        },
+        // Entering the real-event kind: the trace already shown, else the one kept for this fleet in this tab
+        restoreTrace() {
+            if (this.traceJobId) {
+                if (!this.traceJob) {
+                    this.loadTraceJob(this.traceJobId, this.traceOriginChoice)
+                } else {
+                    this.runTracePrediction()
+                }
+                return
+            }
+            const kept = this.keptTrace()
+            if (kept && typeof kept.job_id === "string") {
+                this.loadTraceJob(kept.job_id, Number.isInteger(kept.origin) ? kept.origin : null)
+            }
+        },
+        // Shows a trace that exists (a recent one, a deep link, the kept one): the jobs store fetches it and keeps it
+        // current; no new job is started
+        loadTraceJob(jobID, origin = null) {
+            this.traceToken += 1
+            this.traceJobId = jobID
+            this.traceOriginChoice = origin
+            this.traceHealth = null
+            this.traceConfig = null
+            this.tracePredictionError = ""
+            this.traceError = ""
+            this.keepTrace()
+            this.$store.dispatch("jobs/fetch", jobID).then(() => {
+                if (this.traceJobId === jobID && this.traceJob && this.traceJob.kind !== "event_trace") {
+                    this.forgetTrace("This job is not an event trace.")
+                }
+            }).catch(() => {
+                if (this.traceJobId === jobID) {
+                    this.forgetTrace("This trace is no longer available.")
+                }
+            })
+        },
+        forgetTrace(message) {
+            this.traceToken += 1
+            this.traceJobId = null
+            this.traceOriginChoice = null
+            this.traceHealth = null
+            this.traceConfig = null
+            this.traceError = message || ""
+            this.keepTrace()
+        },
+        async startTrace(uuid) {
+            const fleet = this.selectedFleet
+            if (!fleet || this.traceStarting) {
+                return
+            }
+            this.traceStarting = true
+            this.traceError = ""
+            try {
+                const answer = await topologyApi.trace(fleet.id, uuid)
+                if (!this.selectedFleet || this.selectedFleet.id !== fleet.id) {
+                    return
+                }
+                // Not tracked: the column shows its progress, so no toast when it ends
+                this.$store.commit("jobs/setJob", answer.job)
+                this.select(null)
+                this.loadTraceJob(answer.job_id)
+            } catch (error) {
+                this.traceError = typeof error === "string" ? error : "The server did not answer."
+            } finally {
+                this.traceStarting = false
+            }
+        },
+        openTrace(jobID) {
+            this.select(null)
+            this.loadTraceJob(jobID)
+        },
+        async cancelTrace() {
+            if (!this.traceJobId || this.traceCancelling) {
+                return
+            }
+            this.traceCancelling = true
+            try {
+                await this.$store.dispatch("jobs/cancel", this.traceJobId)
+            } catch (error) {
+                this.$bvToast.toast(typeof error === "string" ? error : "The server did not answer.", { title: "Could not cancel the trace", variant: "warning" })
+            } finally {
+                this.traceCancelling = false
+            }
+        },
+        pickTraceOrigin(serverID) {
+            this.traceOriginChoice = serverID
+            this.keepTrace()
+        },
+        resetTrace() {
+            this.traceToken += 1
+            this.traceJobId = null
+            this.traceOriginChoice = null
+            this.traceHealth = null
+            this.traceConfig = null
+            this.tracePredicting = false
+            this.tracePredictionError = ""
+            this.traceStarting = false
+            this.traceCancelling = false
+            this.traceError = ""
+            const kept = this.keptTrace()
+            this.flowKind = kept && kept.kind === "real" ? "real" : "what_if"
+        },
+        // Where the event should be, from its origin with its real distribution, sharing group, creator and tags: "as
+        // configured", and "as they are now" (what current health lets through). Asked again when the origin or the map
+        // changes; presence is not asked again
+        async runTracePrediction() {
+            const fleet = this.selectedFleet
+            const request = this.traceRequest
+            const token = ++this.traceToken
+            if (!fleet || !request || this.lens !== "flow" || this.flowKind !== "real") {
+                this.traceHealth = null
+                this.traceConfig = null
+                this.tracePredicting = false
+                const origin = this.traceOrigin
+                this.tracePredictionError = origin && origin.serverId !== null && !request
+                    ? "The copy it is traced from can't be read: the map shows where the event is, not where it should be."
+                    : ""
+                return
+            }
+            const body = JSON.parse(request)
+            this.tracePredicting = true
+            this.tracePredictionError = ""
+            try {
+                const [configured, health] = await Promise.all([
+                    topologyApi.flow(fleet.id, body),
+                    topologyApi.flow(fleet.id, Object.assign({}, body, { mode: "health" })),
+                ])
+                if (token !== this.traceToken) {
+                    return
+                }
+                this.traceConfig = Object.freeze(configured)
+                this.traceHealth = Object.freeze(health)
+            } catch (error) {
+                if (token !== this.traceToken) {
+                    return
+                }
+                this.traceConfig = null
+                this.traceHealth = null
+                this.tracePredictionError = typeof error === "string" ? error : "The server did not answer."
+            } finally {
+                if (token === this.traceToken) {
+                    this.tracePredicting = false
+                }
+            }
+        },
+
         switchFleet(fleetID) {
             if (fleetID && (!this.selectedFleet || fleetID !== this.selectedFleet.id)) {
                 this.$router.push({ name: "strategicView", params: { fleet_id: fleetID } }).catch(() => {})
@@ -884,15 +1203,31 @@ export default {
         // selects the edge carrying that link; `?node=<key>` selects a node; `&finding=<id>` (Needs attention) also
         // highlights what it cuts off, or alone highlights that finding with the overview
         focusFromRoute() {
-            const { link, node, finding } = this.$route.query
-            if ((!link && !node && !finding) || !this.mapReady || !this.topology) {
+            const { link, node, finding, trace } = this.$route.query
+            if ((!link && !node && !finding && !trace) || !this.mapReady || !this.topology) {
                 return
             }
             const query = Object.assign({}, this.$route.query)
             delete query.link
             delete query.node
             delete query.finding
+            delete query.trace
             this.$router.replace({ query }).catch(() => {})
+            // `?trace=<job id>` (the Jobs page): that trace in the Flow lens
+            if (trace) {
+                this.select(null)
+                this.findingId = null
+                this.useFlowKind("real")
+                if (this.lens === "flow") {
+                    this.loadTraceJob(String(trace))
+                } else {
+                    // Entering the lens loads the trace shown (restoreTrace)
+                    this.traceJobId = String(trace)
+                    this.traceOriginChoice = null
+                    this.setLens("flow")
+                }
+                return
+            }
             const wanted = finding ? allFindings(this.topology).find(item => item.id === String(finding)) || null : null
             if (finding && this.lens !== "map") {
                 this.setLens("map")
@@ -999,9 +1334,13 @@ export default {
             }
         },
         routeFocusKey(key) {
-            if (key !== "||") {
+            if (key !== "|||") {
                 this.focusFromRoute()
             }
+        },
+        // The origin found, changed or picked, or its copy read: the prediction is asked again
+        traceRequest() {
+            this.runTracePrediction()
         },
         searchQuery() {
             this.searchIndex = 0
@@ -1330,6 +1669,51 @@ export default {
     padding: 16px;
     font-size: 0.8125rem;
     color: #616263;
+}
+
+/* What the Flow lens traces: an event like this one, or a real event */
+.sv-flow-kinds {
+    display: flex;
+    gap: 2px;
+    margin: 12px 16px 0;
+    padding: 2px;
+    border-radius: 6px;
+    background: #f1f3f5;
+}
+
+.sv-flow-kind {
+    flex: 1 1 0;
+    min-width: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    padding: 5px 8px;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: #616263;
+    white-space: nowrap;
+    transition: background 150ms, color 150ms;
+}
+
+.sv-flow-kind i {
+    margin-right: 4px;
+    font-size: 0.75rem;
+}
+
+.sv-flow-kind:hover:not(.active) {
+    background: #e6eaee;
+    color: #29235c;
+}
+
+.sv-flow-kind.active {
+    background: #fff;
+    color: #1d71b8;
+    box-shadow: 0 1px 2px rgba(33, 45, 64, 0.12);
+}
+
+.sv-flow-kind:focus-visible {
+    outline: 2px solid #30a1db;
+    outline-offset: 1px;
 }
 
 .sv-back {

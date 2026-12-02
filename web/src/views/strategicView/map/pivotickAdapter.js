@@ -4,6 +4,7 @@
 import { COLORS, degrees, displayLabels, edgeVisual, nodeVisual } from "./mapModel"
 import { flowEdgeVisual, flowNodeVisual } from "./flowModel"
 import { boundaryEdgeVisual, boundaryNodeVisual } from "./boundaryModel"
+import { traceNodeVisual } from "./traceModel"
 
 export const REDUNDANCY_MARKER = "mfcRedundancy"
 export const STOP_MARKER = "mfcStop"
@@ -21,6 +22,11 @@ export function flowNodeStyle(node, degree, label, state) {
 // The same node at the boundary (`state`: see boundaryModel's NODE_STATE_LABEL)
 export function boundaryNodeStyle(node, degree, label, state) {
     return nodeStyleOf(boundaryNodeVisual(node, degree, label, state))
+}
+
+// The same node in a real event's trace (`state`: see traceModel's TRACE_STATE_LABEL; `blocked`: on its blocklist)
+export function traceNodeStyle(node, degree, label, state, blocked) {
+    return nodeStyleOf(traceNodeVisual(node, degree, label, state, blocked))
 }
 
 function nodeStyleOf(visual) {
