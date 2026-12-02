@@ -202,6 +202,11 @@ def mispqlQueryUnit(server: Server, params: dict, job_id: Optional[str] = None) 
     return fleetQueries.run(server, params, job_id)
 
 
+def eventTraceUnit(server: Server, params: dict) -> UnitResult:
+    from application.models import eventTrace
+    return eventTrace.unit(server, params)
+
+
 EXECUTORS: Dict[str, Callable[[Server, dict], UnitResult]] = {
     'plugin_action': pluginActionUnit,
     'plugin_quick_action': pluginQuickActionUnit,
@@ -212,6 +217,7 @@ EXECUTORS: Dict[str, Callable[[Server, dict], UnitResult]] = {
     'organisation_copy': organisationCopyUnit,
     'sharing_group_copy': sharingGroupCopyUnit,
     'mispql_query': mispqlQueryUnit,
+    'event_trace': eventTraceUnit,
 }
 # Executors that keep data under their job's ID (a query's rows), and so are given it
 WITH_JOB_ID = ('mispql_query',)

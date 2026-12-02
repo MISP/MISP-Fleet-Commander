@@ -4,8 +4,11 @@ sit"""
 
 from flask import Blueprint, jsonify, request
 
+import application.models.eventTrace as eventTrace
+import application.models.jobs as jobModel
 import application.models.topology as topologyModel
 from application.controllers.instance import token_required
+from application.models.userJobs import JobError
 
 BPtopology = Blueprint('topology', __name__)
 
@@ -33,6 +36,19 @@ def flow(user, fleet_id):
         return jsonify(topologyModel.flow(user, fleet_id, request.get_json(silent=True)))
     except topologyModel.TopologyError as e:
         return refused(e)
+
+
+@BPtopology.route('/fleets/<int:fleet_id>/trace', methods=['POST'])
+@token_required
+def trace(user, fleet_id):
+    """Look a real event up on every server of the user: `{uuid}` (or any text holding it). Answers 202 with the
+    queued job (kind `event_trace`), whose results say what each server holds"""
+    body = request.get_json(silent=True)
+    try:
+        job = eventTrace.create(user, fleet_id, body.get('uuid') if isinstance(body, dict) else None)
+    except JobError as e:
+        return jsonify({'error': e.message}), e.status
+    return jsonify({'job_id': job.id, 'job': jobModel.serializeJob(job, withResults=True)}), 202
 
 
 @BPtopology.route('/fleets/<int:fleet_id>/boundary', methods=['GET'])

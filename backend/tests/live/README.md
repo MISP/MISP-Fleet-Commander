@@ -40,3 +40,8 @@ event on every instance is printed on failure and written next to the pytest tem
 
 Leftovers stay in the lab on purpose (a failed run can be inspected in MISP): each scenario cleans up what the
 previous one configured when it starts, and every run uses new events.
+
+`test_live_trace.py` checks the real-event trace the same way: it wires the push chain, publishes two events, and
+looks each one up on every instance with the trace's own lookup (`models/eventTrace.py`), comparing its answer with
+the copy MISP holds (original or synced, distribution, published, creator) and with the engine's prediction. It also
+blocklists a new UUID on one instance (the entry is removed afterwards) to check the blocklist answer.

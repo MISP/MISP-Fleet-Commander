@@ -10,7 +10,7 @@ from sqlalchemy import func, or_
 import application
 import application.models.jobRunner as jobRunner
 import application.models.jobs as jobModel
-from application.DBModels import Job, JobResult, Server, db
+from application.DBModels import Fleet, Job, JobResult, Server, db
 from application.models.jobUnits import isRelativePath
 from application.models.plugins import getPluginFromID
 
@@ -256,6 +256,8 @@ def retry(user, job_id, only_failed=True) -> Job:
     if not servers:
         raise JobError('No server left to retry' if only_failed else 'None of these servers exist anymore', 409)
     title = job.title if job.title.startswith('Retry: ') else f'Retry: {job.title}'
+    # A trace asks every fleet's servers: it stays filed under the fleet whose map asked for it
+    fleet = db.session.get(Fleet, job.fleet_id) if job.kind == 'event_trace' and job.fleet_id else None
     newJob = jobModel.create(user, job.kind, servers, params=job.secret_params, title=title,
-                             fleet=commonFleet(servers))
+                             fleet=fleet or commonFleet(servers))
     return enqueue(newJob)
