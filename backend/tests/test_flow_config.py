@@ -154,7 +154,9 @@ def test_a_full_refresh_keeps_the_sync_configuration(fleet, misp):
     syncUsers = result["syncUsers"]
     assert syncUsers["roles"] == [{"id": 5, "name": "Sync user", "perm_sync_internal": True,
                                    "perm_sync_authoritative": False, "perm_publish": True,
-                                   "perm_sharing_group": False}]
+                                   "perm_sharing_group": False, "perm_add": False, "perm_tagger": False,
+                                   "perm_sighting": False, "perm_galaxy_editor": False,
+                                   "perm_analyst_data": False}]
     assert [(user["id"], user["org"]["uuid"], user["server_id"]) for user in syncUsers["users"]] == [
         (20, PARTNER["uuid"], 1), (21, BLOCKED["uuid"], None)]
     assert syncUsers["users"][0]["email"] == "sync20@partner.test"

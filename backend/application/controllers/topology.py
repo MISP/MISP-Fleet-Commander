@@ -6,6 +6,7 @@ from flask import Blueprint, jsonify, request
 
 import application.models.eventTrace as eventTrace
 import application.models.jobs as jobModel
+import application.models.syncLinks as syncLinks
 import application.models.topology as topologyModel
 from application.controllers.instance import token_required
 from application.models.userJobs import JobError
@@ -71,6 +72,76 @@ def organisations(user, fleet_id):
         return jsonify(topologyModel.organisations(user, fleet_id))
     except topologyModel.TopologyError as e:
         return refused(e)
+
+
+# Sync links set up from the map
+
+def syncLinkCall(call, fleet_id, queued: bool = False):
+    try:
+        if queued:
+            job = call(fleet_id)
+            return jsonify({'job_id': job.id, 'job': jobModel.serializeJob(job, withResults=True)}), 202
+        return jsonify(call(fleet_id))
+    except syncLinks.SyncLinkError as e:
+        return jsonify({'error': e.message}), e.status
+    except topologyModel.TopologyError as e:
+        return refused(e)
+
+
+@BPtopology.route('/fleets/<int:fleet_id>/sync-links/ends', methods=['GET'])
+@token_required
+def syncLinkEnds(user, fleet_id):
+    """Which nodes of the map a link can be drawn between, and why not: `{nodes: {key: {ok, reason}}}`"""
+    return syncLinkCall(lambda fleetId: syncLinks.ends(user, fleetId), fleet_id)
+
+
+@BPtopology.route('/fleets/<int:fleet_id>/sync-links/plan', methods=['POST'])
+@token_required
+def syncLinkPlan(user, fleet_id):
+    """What a link drawn from `source` to `target` would write and carry: `{source, target, mechanism (push | pull),
+    both?, paused?, email?, role_id?, url?, name?, extras?, options?, self_signed?, internal?}`. Nothing is written"""
+    body = request.get_json(silent=True)
+    return syncLinkCall(lambda fleetId: syncLinks.plan(user, fleetId, body), fleet_id)
+
+
+@BPtopology.route('/fleets/<int:fleet_id>/sync-links', methods=['POST'])
+@token_required
+def syncLinkCreate(user, fleet_id):
+    """Set the planned link up (the plan's body, planned again here): 202 with the queued `sync_link` job"""
+    body = request.get_json(silent=True)
+    return syncLinkCall(lambda fleetId: syncLinks.create(user, fleetId, body), fleet_id, queued=True)
+
+
+@BPtopology.route('/fleets/<int:fleet_id>/sync-links/remove-plan', methods=['POST'])
+@token_required
+def syncLinkRemovePlan(user, fleet_id):
+    """What removing the entry behind a push or pull would stop, change and lose: `{mechanism}`"""
+    body = request.get_json(silent=True)
+    return syncLinkCall(lambda fleetId: syncLinks.removePlan(user, fleetId, body), fleet_id)
+
+
+@BPtopology.route('/fleets/<int:fleet_id>/sync-links/remove', methods=['POST'])
+@token_required
+def syncLinkRemove(user, fleet_id):
+    """Remove it (`{mechanism, mode: delete | turn_off}`): 202 with the queued `sync_link` job"""
+    body = request.get_json(silent=True)
+    return syncLinkCall(lambda fleetId: syncLinks.remove(user, fleetId, body), fleet_id, queued=True)
+
+
+@BPtopology.route('/fleets/<int:fleet_id>/sync-links/undo-plan', methods=['POST'])
+@token_required
+def syncLinkUndoPlan(user, fleet_id):
+    """What undoing a setup would delete and stop: `{job_id}`"""
+    body = request.get_json(silent=True)
+    return syncLinkCall(lambda fleetId: syncLinks.undoPlan(user, fleetId, body), fleet_id)
+
+
+@BPtopology.route('/fleets/<int:fleet_id>/sync-links/undo', methods=['POST'])
+@token_required
+def syncLinkUndo(user, fleet_id):
+    """Undo a setup (`{job_id}`): 202 with the queued `sync_link` job"""
+    body = request.get_json(silent=True)
+    return syncLinkCall(lambda fleetId: syncLinks.undo(user, fleetId, body), fleet_id, queued=True)
 
 
 @BPtopology.route('/fleets/<int:fleet_id>/layout', methods=['GET'])

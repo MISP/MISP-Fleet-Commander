@@ -249,15 +249,21 @@ def retry(user, job_id, only_failed=True) -> Job:
     job = getOwnForUser(user, job_id)
     if job.status in UNFINISHED:
         raise JobError('This job is still running', 409)
-    rows = [row for row in job.results if row.server_id is not None and (not only_failed or row.status == 'error')]
+    # A sync link's servers depend on each other: it runs again on all of them, checking first what is there now
+    together = job.kind == 'sync_link'
+    rows = [row for row in job.results if row.server_id is not None
+            and (together or not only_failed or row.status == 'error')]
     servers = Server.query.filter(Server.id.in_([row.server_id for row in rows]), Server.user_id == user.id).all()
     byId = {server.id: server for server in servers}
     servers = [byId[row.server_id] for row in rows if row.server_id in byId]
+    if together and len(servers) != len(rows):
+        raise JobError('A server of this link was deleted: it cannot run again', 409)
     if not servers:
         raise JobError('No server left to retry' if only_failed else 'None of these servers exist anymore', 409)
     title = job.title if job.title.startswith('Retry: ') else f'Retry: {job.title}'
     # A trace asks every fleet's servers: it stays filed under the fleet whose map asked for it
-    fleet = db.session.get(Fleet, job.fleet_id) if job.kind == 'event_trace' and job.fleet_id else None
+    fleet = db.session.get(Fleet, job.fleet_id) if job.kind in ('event_trace', 'sync_link') and job.fleet_id \
+        else None
     newJob = jobModel.create(user, job.kind, servers, params=job.secret_params, title=title,
                              fleet=fleet or commonFleet(servers))
     return enqueue(newJob)

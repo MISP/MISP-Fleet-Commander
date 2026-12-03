@@ -178,10 +178,16 @@ def parseEventBlockRule(answer):
     return {'tags': [str(tag) for tag in tags if isinstance(tag, (str, int)) and str(tag) != '']}
 
 
+# What a sync user may store when a server pushes to it (events, their tags, sightings, clusters, analyst data)
+STORE_PERMISSIONS = ('perm_add', 'perm_tagger', 'perm_sighting', 'perm_galaxy_editor', 'perm_analyst_data')
+
+
 def parseSyncRoles(answer):
     """The roles made for syncing: allowed to sync, not admins (the admin roles may sync too, but their users are
     people and their tools). `[{id, name, perm_sync_internal, perm_sync_authoritative, perm_publish,
-    perm_sharing_group}]`: without `perm_publish`, what their user receives is stored unpublished and goes no further"""
+    perm_sharing_group, perm_add, perm_tagger, perm_sighting, perm_galaxy_editor, perm_analyst_data}]`: without
+    `perm_publish`, what their user receives is stored unpublished and goes no further; the last five say what a
+    sync user of that role may store when a server pushes to it"""
     error = answerError(answer)
     if error is not None:
         return error
@@ -195,6 +201,7 @@ def parseSyncRoles(answer):
         'perm_sync_authoritative': flag(role.get('perm_sync_authoritative')),
         'perm_publish': flag(role.get('perm_publish')),
         'perm_sharing_group': flag(role.get('perm_sharing_group')),
+        **{name: flag(role.get(name)) for name in STORE_PERMISSIONS},
     } for role in roles if localId(role.get('id')) is not None and flag(role.get('perm_sync'))
         and not flag(role.get('perm_admin')) and not flag(role.get('perm_site_admin'))],
         key=lambda role: role['id'])

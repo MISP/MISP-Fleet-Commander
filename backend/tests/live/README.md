@@ -41,6 +41,12 @@ event on every instance is printed on failure and written next to the pytest tem
 Leftovers stay in the lab on purpose (a failed run can be inspected in MISP): each scenario cleans up what the
 previous one configured when it starts, and every run uses new events.
 
+`test_live_sync_links.py` sets sync links up the way the map does (`models/syncLinks.py`, the `sync_link` job): a push
+from A to B made for real (sync user, its key, the entry, the link test), then an event published on A that must arrive
+on B, and the undo; a pull both ways that brings an event; a failure forced before the entry exists, rolled back; a
+wrong URL leaving a failed entry that the undo clears; a link made by the harness removed, its sync user disabled.
+Every entry it makes is named with the lab's prefix and every user it makes is deleted at the end.
+
 `test_live_trace.py` checks the real-event trace the same way: it wires the push chain, publishes two events, and
 looks each one up on every instance with the trace's own lookup (`models/eventTrace.py`), comparing its answer with
 the copy MISP holds (original or synced, distribution, published, creator) and with the engine's prediction. It also

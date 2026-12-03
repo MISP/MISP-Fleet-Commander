@@ -155,7 +155,9 @@ def editConnection(user, server_id, remote_server_id):
     server = serverModel.getForUser(user, server_id)
     if server is None:
         return jsonify({'error': 'Server does not exist'})
-    remoteName = payload.get('name') if isinstance(payload, dict) else None
+    # The browser sends the entry wrapped in `Server`, as MISP takes it
+    fields = payload.get('Server') if isinstance(payload, dict) and isinstance(payload.get('Server'), dict) else payload
+    remoteName = fields.get('name') if isinstance(fields, dict) else None
     title = f'Edit the sync connection to {remoteName or f"#{remote_server_id}"} on {server.name}'
     unit = jobRunner.runInline(user, 'edit_connection', server,
                                {'remote_server_id': remote_server_id, 'payload': payload}, title=title,
