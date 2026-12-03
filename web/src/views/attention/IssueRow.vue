@@ -30,6 +30,12 @@
                 <span>{{ ackText }}</span>
                 <span v-if="issue.ack.note" class="issue-ack-note">{{ issue.ack.note }}</span>
             </div>
+            <div v-if="rechecking" class="issue-recheck is-running">{{ recheck.running }}</div>
+            <div v-else-if="rechecked" class="issue-recheck">
+                <i class="fas fa-rotate-right mr-1" aria-hidden="true"></i>
+                <span>Still there when rechecked {{ recheckedWhen }}.</span>
+                <span v-if="failedNames" class="issue-recheck-failed">Could not read {{ failedNames }}.</span>
+            </div>
         </div>
         <div class="issue-since" :title="firstSeenTitle">
             for {{ since }}
@@ -43,12 +49,27 @@
                 :href="actionHref"
                 :target="actionHref ? '_blank' : null"
                 :rel="actionHref ? 'noopener' : null"
+                :title="actionRechecks ? recheck.title : null"
                 :disabled="actionPending"
+                :aria-busy="actionRechecks && rechecking ? 'true' : null"
                 @click="onAction"
             >
                 <i v-if="actionPending" class="fas fa-circle-notch fa-spin fa-fw" aria-hidden="true"></i>
                 <i v-else :class="[action.icon, 'fa-fw']" aria-hidden="true"></i>
                 <span>{{ action.label }}</span>
+            </b-button>
+            <b-button
+                v-if="!actionRechecks"
+                size="sm"
+                variant="link"
+                class="recheck-button"
+                :title="recheck.title"
+                :disabled="rechecking"
+                :aria-busy="rechecking ? 'true' : null"
+                @click="$emit('recheck', issue)"
+            >
+                <i :class="[rechecking ? 'fas fa-circle-notch fa-spin' : 'fas fa-rotate-right', 'fa-fw']" aria-hidden="true"></i>
+                <span>Recheck</span>
             </b-button>
             <b-button
                 v-if="issue.ack === null"
@@ -70,7 +91,10 @@
 
 <script>
 import moment from "moment"
-import { SEVERITY_META, actionMeta } from "./healthLabels"
+import { SEVERITY_META, actionMeta, recheckMeta } from "./healthLabels"
+
+// Suggested actions that read again what the issue depends on: their button runs the recheck
+const RECHECKING_ACTIONS = ["test_connection", "refresh"]
 
 export default {
     name: "IssueRow",
@@ -82,6 +106,10 @@ export default {
         // A checkbox to select the row, for acting on many issues at once
         selectable: { type: Boolean, default: false },
         selected: { type: Boolean, default: false },
+        // A recheck of this issue is running
+        rechecking: { type: Boolean, default: false },
+        // { at, failed } of the last recheck, when it found the issue still there
+        rechecked: { type: Object, default: null },
     },
     computed: {
         severityMeta() {
@@ -90,9 +118,23 @@ export default {
         action() {
             return actionMeta(this.issue.action)
         },
+        actionRechecks() {
+            return !!this.issue.action && RECHECKING_ACTIONS.includes(this.issue.action.kind)
+        },
+        // A refresh or connection test of the whole server (from its group) is running too
         actionPending() {
-            const kind = this.issue.action && this.issue.action.kind
-            return this.pending !== null && (kind === "test_connection" || kind === "refresh")
+            return this.actionRechecks && (this.rechecking || this.pending !== null)
+        },
+        recheck() {
+            return recheckMeta(this.issue.recheck)
+        },
+        recheckedWhen() {
+            const at = this.rechecked.at
+            return moment.unix(at).from(moment.unix(Math.max(this.now, at)))
+        },
+        failedNames() {
+            const failed = (this.rechecked && this.rechecked.failed) || []
+            return failed.map(server => server.server_name).join(", ")
         },
         actionHref() {
             const action = this.issue.action
@@ -135,7 +177,9 @@ export default {
             this.$emit("select", { issue: this.issue, checked: !this.selected, shift: event.shiftKey })
         },
         onAction() {
-            if (!this.actionHref) {
+            if (this.actionRechecks) {
+                this.$emit("recheck", this.issue)
+            } else if (!this.actionHref) {
                 this.$emit("action", this.issue)
             }
         },
@@ -147,7 +191,7 @@ export default {
 .issue-row {
     display: grid;
     /* Fixed side columns, so that times and actions line up from one row to the next */
-    grid-template-columns: 1.5rem minmax(0, 1fr) 6.5rem 17rem;
+    grid-template-columns: 1.5rem minmax(0, 1fr) 6.5rem 22rem;
     grid-template-areas: "icon main since actions";
     column-gap: 0.75rem;
     align-items: start;
@@ -157,7 +201,7 @@ export default {
 }
 
 .issue-row.selectable {
-    grid-template-columns: 1.25rem 1.5rem minmax(0, 1fr) 6.5rem 17rem;
+    grid-template-columns: 1.25rem 1.5rem minmax(0, 1fr) 6.5rem 22rem;
     grid-template-areas: "check icon main since actions";
     padding-left: 0.75rem;
 }
@@ -286,15 +330,43 @@ export default {
     margin-right: 0.3rem;
 }
 
-.ack-button {
+.ack-button,
+.recheck-button {
     color: #5a6270;
     padding-left: 0.4rem;
     padding-right: 0.4rem;
 }
 
 .ack-button:hover,
-.ack-button:focus {
+.ack-button:focus,
+.recheck-button:hover,
+.recheck-button:focus {
     color: var(--var-color-yankeesblue);
+}
+
+.recheck-button i {
+    margin-right: 0.2rem;
+}
+
+/* Bootstrap fades a disabled link to near nothing: a running recheck stays readable */
+.recheck-button:disabled {
+    opacity: 1;
+    color: var(--var-color-lapislazuli);
+}
+
+.issue-recheck {
+    font-size: 0.8125rem;
+    color: #5a6270;
+    margin-top: 0.2rem;
+}
+
+.issue-recheck.is-running {
+    color: var(--var-color-lapislazuli);
+}
+
+.issue-recheck-failed {
+    margin-left: 0.3rem;
+    color: var(--health-warning-ink);
 }
 
 .is-acked .issue-title,

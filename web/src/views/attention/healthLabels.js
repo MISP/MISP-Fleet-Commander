@@ -40,6 +40,32 @@ export const RULE_LABELS = {
     saved_query: "Saved queries",
 }
 
+// What a recheck reads again, by the issue's `recheck`: the button's tooltip, and what the row says meanwhile
+export const RECHECK_META = {
+    connection: { title: "Test the connection again", running: "Testing the connection…" },
+    refresh: { title: "Refresh this server's data, then check again", running: "Refreshing the server's data…" },
+    link: { title: "Test this sync link again", running: "Testing the sync link…" },
+    saved_query: { title: "Run the saved query again on this server", running: "Running the saved query on this server…" },
+    organisations: {
+        title: "List the organisations again on the servers involved",
+        running: "Listing the organisations of the servers involved…",
+    },
+}
+
+export function recheckMeta(kind) {
+    return RECHECK_META[kind] || RECHECK_META.refresh
+}
+
+// Issues named by their titles: `“A”`, `“A” and “B”`, `“A”, “B” and 3 more`
+export function titlesText(issues, shown = 2) {
+    const titles = issues.slice(0, shown).map(issue => `“${issue.title}”`)
+    const more = issues.length - titles.length
+    if (more > 0) {
+        return `${titles.join(", ")} and ${more} more`
+    }
+    return titles.length > 1 ? `${titles.slice(0, -1).join(", ")} and ${titles[titles.length - 1]}` : titles.join("")
+}
+
 const TAB_ACTIONS = {
     diagnostic: { label: "Open diagnostic", icon: "fas fa-stethoscope" },
     connections: { label: "Open connections", icon: "fas fa-network-wired" },

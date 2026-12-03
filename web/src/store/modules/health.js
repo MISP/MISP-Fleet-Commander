@@ -90,6 +90,8 @@ const state = {
     loading: false,
     error: null,
     pending: {},  // server_id -> "test_connection" | "refresh", until the server's next health update
+    rechecking: {},  // issue ID -> true while a recheck of the issue runs
+    rechecked: {},  // issue ID -> { at, failed } of its last recheck, when that recheck found it still there
 }
 
 const getters = {
@@ -221,6 +223,40 @@ const actions = {
             )
         })
     },
+    // Resolves with what the recheck found (see api.recheck); the server's issues become those of the answer
+    recheck({ commit, dispatch }, issue) {
+        commit("setRechecking", { issue_id: issue.id, on: true })
+        return new Promise((resolve, reject) => {
+            api.recheck(
+                issue.id,
+                (result) => {
+                    commit("setServerIssues", { server_id: result.server_id, issues: result.issues })
+                    commit("setRechecked", {
+                        issue_id: issue.id,
+                        result: result.outcome === "remains" ? { at: result.checked_at, failed: result.failed } : null,
+                    })
+                    dispatch("reloadSummary")
+                    resolve(result)
+                },
+                reject,
+            )
+        }).finally(() => {
+            commit("setRechecking", { issue_id: issue.id, on: false })
+        })
+    },
+    // The current issues of one server, read again (after a failed recheck: the issue may have cleared meanwhile)
+    reloadServer({ commit }, server_id) {
+        return new Promise((resolve, reject) => {
+            api.issues(
+                { server_id, include_acked: 1 },
+                (issues) => {
+                    commit("setServerIssues", { server_id, issues })
+                    resolve(issues)
+                },
+                reject,
+            )
+        })
+    },
     markPending({ commit, state }, { server_id, kind }) {
         commit("setPending", { server_id, kind })
         setTimeout(() => {
@@ -306,6 +342,20 @@ const mutations = {
             const replaced = issues.map(issue => (acks.has(issue.id) ? Object.assign({}, issue, { ack: acks.get(issue.id) }) : issue))
             mutations.setServerIssues(state, { server_id, issues: replaced })
         })
+    },
+    setRechecking(state, { issue_id, on }) {
+        if (on) {
+            Vue.set(state.rechecking, issue_id, true)
+        } else {
+            Vue.delete(state.rechecking, issue_id)
+        }
+    },
+    setRechecked(state, { issue_id, result }) {
+        if (result === null) {
+            Vue.delete(state.rechecked, issue_id)
+        } else {
+            Vue.set(state.rechecked, issue_id, Object.freeze(result))
+        }
     },
     setPending(state, { server_id, kind }) {
         if (kind === null) {

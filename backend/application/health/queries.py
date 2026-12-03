@@ -63,7 +63,7 @@ def oneLine(statement: str) -> str:
     return title(statement)
 
 
-@rule("saved_query", "queries")
+@rule("saved_query", "queries", recheck="saved_query")
 def savedQuery(state, ctx):
     from application.models.savedQueries import UNCHECKED, UNMET, aims, judge
     server = state.server

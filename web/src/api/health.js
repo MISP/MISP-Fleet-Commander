@@ -6,6 +6,7 @@ const urls = {
     ack: `/health/ack`,
     ackBulk: `/health/ack/bulk`,
     unackBulk: `/health/unack/bulk`,
+    recheck: `/health/recheck`,
 }
 
 export default {
@@ -45,6 +46,16 @@ export default {
     // -> { unacknowledged: [issue_id], skipped: [{ issue_id, message }] }
     unacknowledgeMany(issue_ids, cb, errorCb) {
         return common.getClient().post(urls.unackBulk, { issue_ids })
+            .then((response) => {
+                cb(response.data)
+            }).catch(error => {
+                common.handleError(error, errorCb)
+            })
+    },
+    // Reads again what the issue depends on, for its server only. Answers once the check is over:
+    // { issue_id, server_id, check, outcome: "cleared" | "remains", issue, appeared, issues, failed, checked_at }
+    recheck(issue_id, cb, errorCb) {
+        return common.getClient().post(urls.recheck, { issue_id })
             .then((response) => {
                 cb(response.data)
             }).catch(error => {

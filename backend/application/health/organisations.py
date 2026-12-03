@@ -98,7 +98,7 @@ def mismatchFinding(uuid: str, found: dict, names: dict) -> Optional[Finding]:
     )
 
 
-@rule("organisation_mismatch", "sync")
+@rule("organisation_mismatch", "sync", recheck="organisations")
 def organisationMismatch(state, ctx):
     server = state.server
     if getattr(server, "fleet_id", None) is None:

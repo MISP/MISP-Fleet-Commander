@@ -2,6 +2,7 @@ from flask import Blueprint, jsonify, request
 
 from application.controllers.instance import token_required
 import application.models.health as healthModel
+import application.models.healthRecheck as healthRecheck
 
 BPhealth = Blueprint('health', __name__)
 
@@ -44,6 +45,20 @@ def issues(user):
 @token_required
 def summary(user):
     return jsonify(healthModel.summaryForUser(user))
+
+
+@BPhealth.route('/health/recheck', methods=['POST'])
+@token_required
+def recheck(user):
+    """Read again what one issue (`issue_id`) depends on, for its server only, and say whether it is still there.
+    Answers once the check is over (see `models.healthRecheck`)"""
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or not isinstance(payload.get('issue_id'), str):
+        return jsonify({'message': '`issue_id` is required'}), 400
+    try:
+        return jsonify(healthRecheck.recheck(user, payload['issue_id']))
+    except healthModel.HealthError as e:
+        return errorResponse(e)
 
 
 @BPhealth.route('/health/ack', methods=['POST'])

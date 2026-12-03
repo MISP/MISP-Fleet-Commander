@@ -20,6 +20,9 @@
             </b-button-group>
         </header>
 
+        <!-- What a recheck found when its row stays: a cleared one says so in a toast -->
+        <div class="sr-only" aria-live="polite">{{ announcement }}</div>
+
         <div v-if="!loaded && loading" class="attention-state" aria-live="polite">
             <b-spinner small class="mr-2"></b-spinner>Checking your servers
         </div>
@@ -199,7 +202,10 @@
                             selectable
                             :selected="selection.has(issue.id)"
                             @select="onRowSelect(group, $event)"
+                            :rechecking="!!rechecking[issue.id]"
+                            :rechecked="rechecked[issue.id] || null"
                             @action="runAction"
+                            @recheck="recheckIssue"
                             @open="openIssue"
                             @ack="openAck"
                             @unack="unacknowledge"
@@ -256,7 +262,10 @@
                             selectable
                             :selected="selection.has(issue.id)"
                             @select="onRowSelect(group, $event)"
+                            :rechecking="!!rechecking[issue.id]"
+                            :rechecked="rechecked[issue.id] || null"
                             @action="runAction"
+                            @recheck="recheckIssue"
                             @open="openIssue"
                             @ack="openAck"
                             @unack="unacknowledge"
@@ -334,7 +343,7 @@ import moment from "moment"
 import { websocketMixin } from "@/helpers/websocketMixin"
 import serversApi from "@/api/servers"
 import { SEVERITIES, CATEGORIES, severityRank, worstSeverity, compareIssues } from "@/store/modules/health"
-import { SEVERITY_META, CATEGORY_LABELS, RULE_LABELS, countsText } from "./healthLabels"
+import { SEVERITY_META, CATEGORY_LABELS, RULE_LABELS, countsText, titlesText } from "./healthLabels"
 import IssueRow from "./IssueRow.vue"
 import AckModal from "./AckModal.vue"
 
@@ -390,6 +399,7 @@ export default {
             serverToEdit: null,
             now: Math.floor(Date.now() / 1000),
             nowTimer: null,
+            announcement: "",
         }
     },
     computed: {
@@ -399,6 +409,8 @@ export default {
             loading: state => state.health.loading,
             error: state => state.health.error,
             pending: state => state.health.pending,
+            rechecking: state => state.health.rechecking,
+            rechecked: state => state.health.rechecked,
             issuesByServer: state => state.health.issuesByServer,
         }),
         ...mapGetters({
@@ -740,21 +752,87 @@ export default {
             this.wsServerRefresh(server_id)
             this.$store.dispatch("health/markPending", { server_id, kind: "refresh" })
         },
+        // "Test connection" and "Refresh now" on an issue recheck it (see IssueRow)
         runAction(issue) {
             const action = issue.action || {}
-            switch (action.kind) {
-                case "test_connection":
-                    this.testConnection(issue.server_id)
-                    break
-                case "refresh":
-                    this.refresh(issue.server_id)
-                    break
-                case "edit_server":
-                    this.openEdit(issue.server_id)
-                    break
-                default:
-                    this.openIssue(issue)
+            if (action.kind === "edit_server") {
+                this.openEdit(issue.server_id)
+            } else {
+                this.openIssue(issue)
             }
+        },
+        recheckIssue(issue) {
+            if (this.rechecking[issue.id]) {
+                return
+            }
+            const focus = this.focusAround()
+            this.$store.dispatch("health/recheck", issue)
+                .then(result => this.reportRecheck(issue, result, focus))
+                .catch(error => this.recheckFailed(issue, error, focus))
+        },
+        reportRecheck(issue, result, focus) {
+            const failed = result.failed.length > 0 ? ` Could not read ${result.failed.map(server => server.server_name).join(", ")}.` : ""
+            if (result.outcome === "remains") {
+                this.announce(`Still there: ${issue.title}, on ${issue.server_name}.${failed}`)
+                return
+            }
+            // The row left the list
+            this.restoreFocus(focus)
+            const appeared = result.appeared.length > 0 ? ` The recheck also found ${titlesText(result.appeared)}.` : ""
+            this.$bvToast.toast(`“${issue.title}” is gone from ${issue.server_name}.${appeared}${failed}`, {
+                // What came up may be new, or what the issue was hiding (an unreachable server's other issues)
+                title: appeared ? "Cleared, other issues came up" : "Cleared",
+                variant: appeared || failed ? "warning" : "success",
+            })
+        },
+        // The issue may have cleared or been hidden since the page last heard of it: the server's issues say
+        recheckFailed(issue, error, focus) {
+            this.$store.dispatch("health/reloadServer", issue.server_id)
+                .then((issues) => {
+                    if (issues.some(item => item.id === issue.id)) {
+                        return Promise.reject(error)
+                    }
+                    this.restoreFocus(focus)
+                    this.$bvToast.toast(`“${issue.title}” is no longer reported on ${issue.server_name}.`, {
+                        title: "Nothing to recheck",
+                        variant: "info",
+                    })
+                })
+                .catch(() => {
+                    this.$bvToast.toast(error, { title: "Could not recheck", variant: "danger" })
+                })
+        },
+        // Where the keyboard goes should the focused row leave the list: the next item, else the previous one
+        focusAround() {
+            const active = document.activeElement
+            const row = active && active.closest ? active.closest(".issue-row") : null
+            if (row === null || !this.$el.contains(row)) {
+                return null
+            }
+            const items = Array.from(this.$el.querySelectorAll(".attention-list [data-nav-item]"))
+                .filter(item => item.offsetParent !== null)
+            const index = items.indexOf(row)
+            return { next: items[index + 1] || null, previous: items[index - 1] || null }
+        },
+        restoreFocus(focus) {
+            if (focus === null) {
+                return
+            }
+            this.$nextTick(() => {
+                // Only when the focus left with the row, never away from where the user went meanwhile
+                if (document.activeElement && document.activeElement !== document.body) {
+                    return
+                }
+                const target = [focus.next, focus.previous].find(item => item !== null && item.isConnected)
+                if (target) {
+                    target.focus()
+                }
+            })
+        },
+        // Read out by screen readers. Emptied first, so that the same words are read again
+        announce(text) {
+            this.announcement = ""
+            this.$nextTick(() => { this.announcement = text })
         },
         openEdit(server_id) {
             serversApi.get(

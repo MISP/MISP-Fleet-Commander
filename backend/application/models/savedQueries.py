@@ -350,6 +350,19 @@ def runNow(user, savedId) -> Job:
     return startRun(saved)
 
 
+def recheckJob(user, savedId, server: Server) -> Job:
+    """A run on one server only, to see what it answers now (a health issue rechecked by hand). A query job of the
+    owner like any run, whose outcome is kept when it ends, but that neither moves the schedule nor counts as the
+    saved query's last run. Not queued: the caller runs it"""
+    saved = ownedSaved(user, savedId)
+    if server.user_id != saved.user_id:
+        raise SavedQueryError('Unknown server', 404)
+    return jobModel.create(saved.user, fleetQueries.KIND, [server],
+                           params={'statement': saved.statement, 'saved_query_id': saved.id},
+                           title=userJobs.defaultTitle(f'Recheck of saved query “{saved.name}”', [server]),
+                           fleet=server.fleet)
+
+
 def isDue(saved: SavedQuery, now: int) -> bool:
     if saved.schedule_minutes is None:
         return False

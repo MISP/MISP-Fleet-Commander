@@ -2,14 +2,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import api from "@/api/health"
 import health, { EMPTY_DIGEST, compareIssues, serverDigest, severityRank, worstSeverity } from "@/store/modules/health"
 
-vi.mock("@/api/health", () => ({ default: { summary: vi.fn(), acknowledgeMany: vi.fn(), unacknowledgeMany: vi.fn() } }))
+vi.mock("@/api/health", () => ({
+    default: { summary: vi.fn(), acknowledgeMany: vi.fn(), unacknowledgeMany: vi.fn(), recheck: vi.fn(), issues: vi.fn() },
+}))
 
 function issue(id, server_id, severity, extra = {}) {
     return { id, server_id, fleet_id: 1, severity, ack: null, first_seen: 100, ...extra }
 }
 
 function newState() {
-    return { issuesByServer: {}, digests: {}, summary: null, loaded: false, loading: false, error: null, pending: {} }
+    return {
+        issuesByServer: {}, digests: {}, summary: null, loaded: false, loading: false, error: null, pending: {},
+        rechecking: {}, rechecked: {},
+    }
 }
 
 // Evaluates the module's getters the way vuex does, each one seeing the others
@@ -189,6 +194,59 @@ describe("health store", () => {
         const commit = vi.fn()
         await expect(health.actions.acknowledgeMany({ commit }, { issue_ids: ["down"] })).rejects.toBe("Too many issues")
         expect(commit).not.toHaveBeenCalled()
+    })
+
+    it("marks an issue while it is rechecked, then takes the server's issues from the answer", async () => {
+        const target = state.issuesByServer[1][0]
+        let during = null
+        api.recheck.mockImplementation((issue_id, cb) => {
+            during = { ...state.rechecking }
+            cb({ issue_id, server_id: 1, outcome: "cleared", issue: null, appeared: [], failed: [], checked_at: 500,
+                issues: [issue("other", 1, "info")] })
+        })
+        const commit = (name, payload) => health.mutations[name](state, payload)
+        const dispatch = vi.fn()
+        const result = await health.actions.recheck({ commit, dispatch }, target)
+        expect(api.recheck).toHaveBeenCalledWith(target.id, expect.any(Function), expect.any(Function))
+        expect(during).toEqual({ [target.id]: true })
+        expect(state.rechecking).toEqual({})
+        expect(result.outcome).toBe("cleared")
+        expect(state.issuesByServer[1].map(i => i.id)).toEqual(["other"])
+        expect(state.digests[1].counts).toEqual({ critical: 0, warning: 0, info: 1 })
+        expect(dispatch).toHaveBeenCalledWith("reloadSummary")
+    })
+
+    it("remembers when a recheck found the issue still there, and forgets it once a recheck clears it", async () => {
+        const target = state.issuesByServer[1][0]
+        const failed = [{ server_id: 4, server_name: "beta", error: "timeout" }]
+        api.recheck.mockImplementation((issue_id, cb) => cb({ issue_id, server_id: 1, outcome: "remains", issue: target,
+            appeared: [], failed, checked_at: 500, issues: state.issuesByServer[1] }))
+        const commit = (name, payload) => health.mutations[name](state, payload)
+        await health.actions.recheck({ commit, dispatch: vi.fn() }, target)
+        expect(state.rechecked).toEqual({ [target.id]: { at: 500, failed } })
+
+        api.recheck.mockImplementation((issue_id, cb) => cb({ issue_id, server_id: 1, outcome: "cleared", issue: null,
+            appeared: [], failed: [], checked_at: 600, issues: [] }))
+        await health.actions.recheck({ commit, dispatch: vi.fn() }, target)
+        expect(state.rechecked).toEqual({})
+    })
+
+    it("rejects with the error of a failed recheck, and stops marking the issue", async () => {
+        const target = state.issuesByServer[1][0]
+        api.recheck.mockImplementation((issue_id, cb, errorCb) => errorCb("This server is already being rechecked"))
+        const commit = (name, payload) => health.mutations[name](state, payload)
+        await expect(health.actions.recheck({ commit, dispatch: vi.fn() }, target)).rejects.toBe("This server is already being rechecked")
+        expect(state.rechecking).toEqual({})
+        expect(state.issuesByServer[1][0]).toBe(target)
+    })
+
+    it("reads one server's issues again", async () => {
+        api.issues.mockImplementation((params, cb) => cb([issue("fresh", 2, "warning")]))
+        const commit = (name, payload) => health.mutations[name](state, payload)
+        const issues = await health.actions.reloadServer({ commit }, 2)
+        expect(api.issues).toHaveBeenCalledWith({ server_id: 2, include_acked: 1 }, expect.any(Function), expect.any(Function))
+        expect(issues.map(i => i.id)).toEqual(["fresh"])
+        expect(state.issuesByServer[2].map(i => i.id)).toEqual(["fresh"])
     })
 
     it("ignores live updates until the issues are loaded", () => {
