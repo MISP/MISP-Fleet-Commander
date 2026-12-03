@@ -27,9 +27,10 @@ import {
     EDGE_STATE_LABEL as ORG_EDGE_LABEL, NODE_STATE_LABEL as ORG_NODE_LABEL, orgEdgeSignature, orgEdgeVisual, orgNodeSignature, variantLabel,
 } from "./orgModel"
 import { completePositions, settleOutside } from "./layoutPlacement"
+import { connectionCheck, endCheck } from "./provisionModel"
 import {
-    boundaryEdgeStyle, boundaryNodeStyle, edgeStyle, flowEdgeStyle, flowNodeStyle, graphOptions, nodeStyle, orgEdgeStyle, orgNodeStyle, rawEdge,
-    rawGraph, rawNode, traceNodeStyle,
+    boundaryEdgeStyle, boundaryNodeStyle, edgeStyle, flowEdgeStyle, flowNodeStyle, graphOptions, nodeStyle, orgEdgeStyle, orgNodeStyle,
+    proposalEdgeStyle, rawEdge, rawGraph, rawNode, traceNodeStyle,
 } from "./pivotickAdapter"
 
 const HULL_RULE = {
@@ -76,6 +77,10 @@ export default {
         hullLabel: { type: String, default: "" },
         // Pixels of the canvas covered by floating controls: fitting and revealing keep clear of them
         insets: { type: Object, default: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) },
+        // Connect mode: a click on a server then on another (or a drag between them) reports the pair (`connect`);
+        // `connectEnds` says which nodes can be joined (the API's `{nodes: {key: {ok, reason}}}`)
+        connecting: { type: Boolean, default: false },
+        connectEnds: { type: Object, default: null },
     },
     data() {
         return {
@@ -93,6 +98,8 @@ export default {
         this.readyTimer = null
         // Node key / edge id → signature of the look it is drawn with: a restyle touches only what changes
         this.styled = new Map()
+        // The edges the parent draws itself (a proposed sync link), id → state
+        this.proposalIds = new Map()
     },
     mounted() {
         this.build()
@@ -115,8 +122,12 @@ export default {
         overlay() {
             if (this.ready) {
                 this.restyle()
+                this.applyProposal()
                 this.graph.renderer.update(false)
             }
+        },
+        connecting(on) {
+            this.applyConnecting(on)
         },
     },
     methods: {
@@ -193,7 +204,12 @@ export default {
                     this.restyle()
                     this.graph.renderer.update(false)
                 }
+                if (this.overlay && this.overlay.edges) {
+                    this.applyProposal()
+                    this.graph.renderer.update(false)
+                }
                 this.applySelection()
+                this.applyConnecting(this.connecting)
                 this.$emit("ready")
             })
         },
@@ -215,15 +231,19 @@ export default {
                 }
                 this.graph = null
             }
+            this.proposalIds.clear()
             if (this.$refs.canvas) {
                 this.$refs.canvas.innerHTML = ""
             }
         },
         callbacks() {
             return {
-                onNodeClick: (event, node) => this.$emit("select", String(node.id)),
-                onEdgeClick: (event, edge) => this.$emit("select", String(edge.id)),
-                onCanvasClick: () => this.$emit("select", null),
+                // In connect mode, clicks pick the link's ends (Pivotick's gesture): they select nothing
+                onNodeClick: (event, node) => !this.connecting && this.$emit("select", String(node.id)),
+                onEdgeClick: (event, edge) => !this.connecting && this.$emit("select", String(edge.id)),
+                onCanvasClick: () => !this.connecting && this.$emit("select", null),
+                isValidConnection: (source, target) => this.connectionValid(source, target),
+                onBeforeEdgeCreate: (context) => this.connectionDrawn(context),
                 onCanvasZoom: (event) => this.trackZoom(event && event.transform ? event.transform.k : null),
                 onNodeDragended: (event, node) => {
                     if (Number.isFinite(node.x) && Number.isFinite(node.y)) {
@@ -386,6 +406,15 @@ export default {
         // The look a node should have under the current lens: its signature, and its style (built only when needed)
         nodeLook(node, degree, label) {
             const overlay = this.overlay
+            if (overlay && (overlay.kind === "provision" || overlay.kind === "removal")) {
+                // The servers a new link would reach (Flow's look), or that a removal would cut off; the rest as usual
+                const state = overlay.nodeStates.get(node.key)
+                if (state) {
+                    const look = overlay.kind === "removal" ? "cut_off" : state
+                    return { signature: flowNodeSignature(node, degree, label, look), style: () => flowNodeStyle(node, degree, label, look) }
+                }
+                return { signature: nodeSignature(node, degree, label), style: () => nodeStyle(node, degree, label) }
+            }
             if (overlay && overlay.kind === "boundary") {
                 const state = overlay.nodeStates.get(node.key) || "inside"
                 return { signature: boundaryNodeSignature(node, degree, label, state), style: () => boundaryNodeStyle(node, degree, label, state) }
@@ -408,6 +437,9 @@ export default {
         },
         edgeLook(edge) {
             const overlay = this.overlay
+            if (overlay && (overlay.kind === "provision" || overlay.kind === "removal")) {
+                return { signature: edgeSignature(edge), style: () => edgeStyle(edge) }
+            }
             if (overlay && overlay.kind === "boundary") {
                 const entry = overlay.edgeStates.get(edge.id) || { state: "inside" }
                 return { signature: boundaryEdgeSignature(edge, entry), style: () => boundaryEdgeStyle(edge, entry) }
@@ -421,6 +453,64 @@ export default {
                 return { signature: flowEdgeSignature(edge, state), style: () => flowEdgeStyle(edge, state) }
             }
             return { signature: edgeSignature(edge), style: () => edgeStyle(edge) }
+        },
+
+        // ---- Connect mode (a sync link drawn between two servers). Pivotick runs the gesture, MFC never lets it add the
+        // edge: the pair is reported, the parent ends the mode and draws its own proposed edge. This keeps clear of
+        // Pivotick's undo history and of its busy state while a decision is pending
+        applyConnecting(on) {
+            const manager = this.graph && this.graph.editing ? this.graph.editing.connectManager : null
+            if (!manager || !this.ready) {
+                return
+            }
+            if (on && !manager.isActive()) {
+                manager.startNodeClickConnection()
+            } else if (!on && manager.isActive()) {
+                manager.exitClickConnectionMode()
+            }
+        },
+        connectionValid(source, target) {
+            return this.connecting && connectionCheck(this.connectEnds, String(source.id), String(target.id)).ok
+        },
+        connectionDrawn(context) {
+            if (context && context.kind === "edge" && this.connecting) {
+                const pair = { from: String(context.source.id), to: String(context.target.id) }
+                // Once Pivotick has dropped its preview
+                setTimeout(() => this.$emit("connect", pair), 0)
+            }
+            return false
+        },
+        // The edges the parent draws itself (`overlay.edges`: a proposed sync link), added, restyled and removed to
+        // match it. The caller repaints
+        applyProposal() {
+            const graph = this.graph
+            if (!graph || !this.ready) {
+                return
+            }
+            const wanted = new Map(((this.overlay && this.overlay.edges) || []).map((edge) => [edge.id, edge]))
+            graph.batchChanges(() => {
+                for (const id of [...this.proposalIds.keys()]) {
+                    if (!wanted.has(id)) {
+                        if (graph.getMutableEdge(id)) {
+                            graph.removeEdge(id)
+                        }
+                        this.proposalIds.delete(id)
+                    }
+                }
+                for (const edge of wanted.values()) {
+                    if (!graph.getMutableNode(edge.from) || !graph.getMutableNode(edge.to)) {
+                        continue
+                    }
+                    const drawn = graph.getMutableEdge(edge.id)
+                    if (!drawn) {
+                        graph.addEdge({ id: edge.id, from: edge.from, to: edge.to, data: { id: edge.id, proposal: true }, style: proposalEdgeStyle(edge.state) })
+                        this.proposalIds.set(edge.id, edge.state)
+                    } else if (this.proposalIds.get(edge.id) !== edge.state) {
+                        drawn.setStyle(proposalEdgeStyle(edge.state))
+                        this.proposalIds.set(edge.id, edge.state)
+                    }
+                }
+            })
         },
 
         // ---- Selection and emphasis
@@ -604,6 +694,21 @@ export default {
                 if (node.kind === "managed" && node.ring && node.ring !== "ok") {
                     box.appendChild(el("div", `fleet-map-tip-state fleet-map-tip-${node.ring}`, RING_LABEL[node.ring]))
                 }
+                if (this.connecting) {
+                    const check = endCheck(this.connectEnds, id)
+                    if (!check.ok) {
+                        box.appendChild(el("div", "fleet-map-tip-state fleet-map-tip-invalid", check.reason))
+                    }
+                    return box
+                }
+                if (this.overlay && (this.overlay.kind === "provision" || this.overlay.kind === "removal")) {
+                    const state = this.overlay.nodeStates.get(id)
+                    if (state) {
+                        const text = this.overlay.kind === "removal" ? "Would stop receiving events" : state === "maybe" ? "May newly receive events" : "Newly receives events"
+                        box.appendChild(el("div", `fleet-map-tip-state fleet-map-tip-${this.overlay.kind}`, text))
+                    }
+                    return box
+                }
                 if (this.overlay && this.overlay.kind === "boundary") {
                     box.appendChild(this.boundaryTipLine(id, node))
                     return box
@@ -627,6 +732,14 @@ export default {
                 return box
             }
             const edge = index.edges.get(id)
+            const proposal = !edge && this.overlay && this.overlay.edges ? this.overlay.edges.find((entry) => entry.id === id) : null
+            if (proposal) {
+                const name = (key) => (this.labels && this.labels.get(key)) || key
+                box.appendChild(el("div", "fleet-map-tip-title", `${name(proposal.from)} → ${name(proposal.to)}`))
+                const words = { proposed: "Proposed sync link: not set up yet", pending: "Being set up…", failed: "Not set up" }
+                box.appendChild(el("div", "fleet-map-tip-sub", words[proposal.state] || ""))
+                return box
+            }
             if (!edge) {
                 return null
             }
@@ -882,6 +995,33 @@ export default {
 
 .fleet-map-tip-wont_forward {
     color: #b52a37;
+}
+
+/* The connect gesture's preview line, in MFC's colours. Pivotick's own tooltip header (its editing tools show it) is not
+   used: MFC's tooltips carry their own title */
+.fleet-map .fleet-map-canvas .pvt-shadow-edge {
+    stroke: #1d71b8;
+    opacity: 0.9;
+}
+
+.fleet-map .fleet-map-canvas .pvt-shadow-edge--invalid {
+    stroke: #dc3545;
+}
+
+.fleet-map .pvt-tooltip-topbar {
+    display: none;
+}
+
+.fleet-map-tip-invalid {
+    color: #842029;
+}
+
+.fleet-map-tip-provision {
+    color: #1d71b8;
+}
+
+.fleet-map-tip-removal {
+    color: #842029;
 }
 
 .fleet-map-tip-config_outdated {

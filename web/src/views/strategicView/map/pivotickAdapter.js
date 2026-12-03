@@ -103,6 +103,24 @@ function edgeStyleOf(visual) {
     return { edge: style }
 }
 
+// A sync link the map draws before it exists (provisionModel's proposalEdges): `proposed` while its panel is open,
+// `pending` (moving dashes) while the job runs, `failed` once rolled back
+export function proposalEdgeStyle(state) {
+    const color = state === "failed" ? COLORS.broken : state === "pending" ? COLORS.blue : COLORS.sky
+    return {
+        edge: {
+            strokeColor: color,
+            strokeWidth: 2.6,
+            opacity: 1,
+            dashed: true,
+            animateDash: state === "pending",
+            curveStyle: "bidirectional",
+            markerEnd: "arrow",
+            markerStart: null,
+        },
+    }
+}
+
 // A node as Pivotick takes it; `position` pins it where the saved layout put it
 export function rawNode(node, degree, position, label) {
     const raw = { id: node.key, data: { key: node.key, kind: node.kind }, style: nodeStyle(node, degree, label) }

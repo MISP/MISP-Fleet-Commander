@@ -38,6 +38,34 @@ export default {
     organisations(fleetID) {
         return request(common.getClient().get(`/fleets/${fleetID}/organisations`))
     },
+    // Sync links set up from the map. Which nodes can be joined → `{nodes: {key: {ok, reason}}}`
+    syncEnds(fleetID) {
+        return request(common.getClient().get(`/fleets/${fleetID}/sync-links/ends`))
+    },
+    // What a link drawn from `source` to `target` would write and carry (nothing is written): `{source, target,
+    // mechanism, both, paused, email?, role_id?, url?, name?, extras?, options?, self_signed?, internal?}` → the plan
+    syncPlan(fleetID, body) {
+        return request(common.getClient().post(`/fleets/${fleetID}/sync-links/plan`, body))
+    },
+    // Set the link up (the same request, planned again by the server) → `{job_id, job}` (kind `sync_link`)
+    syncCreate(fleetID, body) {
+        return request(common.getClient().post(`/fleets/${fleetID}/sync-links`, body))
+    },
+    // What removing the entry behind a push or pull mechanism would stop and change → the removal plan
+    syncRemovePlan(fleetID, mechanism) {
+        return request(common.getClient().post(`/fleets/${fleetID}/sync-links/remove-plan`, { mechanism }))
+    },
+    // `mode`: "delete" (the entry, and its sync user disabled when planned) or "turn_off" (that mechanism only)
+    syncRemove(fleetID, mechanism, mode = "delete") {
+        return request(common.getClient().post(`/fleets/${fleetID}/sync-links/remove`, { mechanism, mode }))
+    },
+    // What undoing a setup would delete and stop, and the undo itself → `{job_id, job}`
+    syncUndoPlan(fleetID, jobID) {
+        return request(common.getClient().post(`/fleets/${fleetID}/sync-links/undo-plan`, { job_id: jobID }))
+    },
+    syncUndo(fleetID, jobID) {
+        return request(common.getClient().post(`/fleets/${fleetID}/sync-links/undo`, { job_id: jobID }))
+    },
     // `positions`: node key → {x, y}; `replace` drops every other saved position (Re-arrange)
     saveLayout(fleetID, positions, replace = false) {
         return request(common.getClient().put(`/fleets/${fleetID}/layout`, { positions, replace }))

@@ -48,6 +48,7 @@
             :mechanism="mechanism"
             :index="index"
             :focused="focusMechanism === mechanism.id"
+            @remove="$emit('remove', { mechanism: mechanism.id, edgeId: edge.id })"
         ></MechanismBlock>
 
         <div class="foot">

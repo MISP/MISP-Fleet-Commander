@@ -10,12 +10,15 @@
                 :positions="savedPositions"
                 :selected-id="selectedId"
                 :focus="mapFocus"
-                :overlay="flowView || traceView || boundaryView || orgView"
+                :overlay="connectOverlay || flowView || traceView || boundaryView || orgView"
                 :hull-label="hullLabel"
                 :insets="insets"
+                :connecting="connect.mode"
+                :connect-ends="connectEnds"
                 @select="selectFromMap"
                 @positions="queuePositions"
                 @ready="onMapReady"
+                @connect="onMapConnect"
             ></FleetMap>
 
             <div v-if="loading && !topology" class="sv-state" role="status">
@@ -81,6 +84,17 @@
                     </div>
                     <b-button
                         size="sm"
+                        :variant="connect.mode ? 'primary' : 'outline-primary'"
+                        :pressed="connect.mode"
+                        :disabled="!mapReady || connectRunning"
+                        class="text-nowrap"
+                        title="Set up sync between two servers you manage: draw the link on the map"
+                        @click="toggleConnectMode"
+                    >
+                        <i class="fas fa-plug mr-1" aria-hidden="true"></i>Connect servers
+                    </b-button>
+                    <b-button
+                        size="sm"
                         :variant="linkTestInProgress ? 'secondary' : 'primary'"
                         :disabled="linkTestInProgress || !hasServers"
                         class="text-nowrap"
@@ -102,6 +116,15 @@
                     </b-button>
                 </div>
             </div>
+
+            <transition name="sv-hint-fade">
+                <div v-if="mapReady && connectHint" class="sv-hint" role="status">
+                    <i class="fas fa-plug sv-hint-icon" aria-hidden="true"></i>
+                    <span>{{ connectHint }}</span>
+                    <kbd>Esc</kbd>
+                    <button v-if="connect.mode" type="button" class="sv-hint-stop" @click="stopConnectMode">Stop</button>
+                </div>
+            </transition>
 
             <div v-if="mapReady" class="sv-zoom" role="group" aria-label="Zoom">
                 <button type="button" title="Zoom in" aria-label="Zoom in" @click="$refs.map.zoomBy(1.3)"><i class="fas fa-plus" aria-hidden="true"></i></button>
@@ -144,6 +167,35 @@
                 </div>
                 <div v-else-if="topology && !hasServers" key="empty" class="sv-column-body">
                     <p class="sv-column-note">No servers in this fleet yet. Once it has some, this column sums up how data flows between them, what crosses the edge of what you manage, and what doesn't get through.</p>
+                </div>
+                <div v-else-if="connect.open" key="connect" class="sv-column-body">
+                    <button v-if="!connectRunning" type="button" class="sv-back" @click="closeConnect">
+                        <i class="fas fa-arrow-left" aria-hidden="true"></i> {{ backLabel }}
+                        <kbd class="sv-back-key">Esc</kbd>
+                    </button>
+                    <ConnectPanel
+                        ref="connectPanel"
+                        :topology="topology"
+                        :index="index"
+                        :ends="connectEnds"
+                        :form="connect.form"
+                        :plan="connect.plan"
+                        :planning="connect.planning"
+                        :plan-error="connect.planError"
+                        :starting="connect.starting"
+                        :start-error="connect.startError"
+                        :job="connectJob"
+                        :phase="connectPhase"
+                        @change="setConnectForm"
+                        @start="startSetup"
+                        @close="closeConnect"
+                        @again="openConnect(connect.form.source, connect.form.target)"
+                        @undo="askUndo"
+                        @open-link="openSetupLink"
+                        @open-mechanism="openAlreadyLinked"
+                        @show-organisation="showOrganisation"
+                        @locate="locate"
+                    ></ConnectPanel>
                 </div>
                 <div v-else-if="!selectedId && lens === 'flow'" key="flow" ref="overviewScroll" class="sv-column-body" @scroll.passive="overviewScroll = $event.target.scrollTop">
                     <div v-if="topology" class="sv-flow-kinds" role="radiogroup" aria-label="What to trace">
@@ -310,6 +362,7 @@
                         @select="selectFromPanel"
                         @locate="locate"
                         @highlight="highlightImpact"
+                        @remove="askRemove"
                     ></LinkPanel>
                     <NodePanel
                         v-else-if="selectedNode"
@@ -323,10 +376,13 @@
                         @highlight="highlightImpact"
                         @switch-fleet="switchFleet"
                         @trace="traceFrom"
+                        @connect="connectFrom"
                     ></NodePanel>
                 </div>
             </transition>
         </aside>
+        <!-- Inside the page's root: Layout renders its slot's first element only -->
+        <RemoveLinkModal v-if="index" :removal="removal" :index="index" @close="closeRemoval" @confirm="confirmRemoval"></RemoveLinkModal>
     </div>
 </Layout>
 </template>
@@ -360,6 +416,10 @@ import OrgSummary from "@/views/strategicView/panels/OrgSummary.vue"
 import NodePanel from "@/views/strategicView/panels/NodePanel.vue"
 import LinkPanel from "@/views/strategicView/panels/LinkPanel.vue"
 import MapLegend from "@/views/strategicView/panels/MapLegend.vue"
+import ConnectPanel from "@/views/strategicView/panels/ConnectPanel.vue"
+import RemoveLinkModal from "@/views/strategicView/panels/RemoveLinkModal.vue"
+import { connectMixin } from "@/views/strategicView/connectMixin"
+import { isFinalJob } from "@/helpers/jobs"
 
 const LINK_TEST_START_TIMEOUT = 15000
 const SAVE_DELAY = 600
@@ -402,7 +462,7 @@ function store(storage, key, value) {
 
 export default {
     name: "TheStrategicView",
-    mixins: [websocketMixin],
+    mixins: [websocketMixin, connectMixin],
     components: {
         Layout,
         FleetMap,
@@ -422,6 +482,8 @@ export default {
         NodePanel,
         LinkPanel,
         MapLegend,
+        ConnectPanel,
+        RemoveLinkModal,
     },
     props: {
         fleet_id: { type: Number, default: 0 },
@@ -524,7 +586,7 @@ export default {
         // The deep link in the URL (see focusFromRoute), as one value: a URL carrying a link and a finding is applied once
         routeFocusKey() {
             const query = this.$route.query
-            return [query.link, query.node, query.finding, query.trace, query.org].map(value => value || "").join("|")
+            return [query.link, query.node, query.finding, query.trace, query.org, query.setup].map(value => value || "").join("|")
         },
         activeFinding() {
             return this.topology && this.findingId ? allFindings(this.topology).find(f => f.id === this.findingId) || null : null
@@ -589,6 +651,9 @@ export default {
         // What stays bright: in Flow, the event's way (to the selection when there is one); in Boundary, what crosses
         // (the selection's crossings, or those the column's filter keeps); else a finding
         mapFocus() {
+            if (this.connectOverlay) {
+                return this.connectOverlay.focus
+            }
             if (this.lens === "flow" && this.flowKind === "real") {
                 if (!this.traceView) {
                     return null
@@ -614,6 +679,18 @@ export default {
                 return this.selectedId ? orgSelectionFocus(this.orgView, this.selectedId, this.index) : orgFocus(this.orgView, this.orgFilter)
             }
             return this.impactFindings ? findingsFocus(this.topology, this.impactFindings, this.index) : this.findingFocus
+        },
+        connectRunning() {
+            return Boolean(this.connectJob) && !isFinalJob(this.connectJob)
+        },
+        connectHint() {
+            if (this.connect.mode) {
+                return "Click a server, then the server its events should reach (or drag between them)."
+            }
+            if (this.connect.open && !this.connect.jobId && (!this.connect.form.source || !this.connect.form.target)) {
+                return this.connect.form.source ? "Click the server its events should reach, or pick it in the column." : "Click the server whose events should go out."
+            }
+            return ""
         },
         backLabel() {
             if (this.lens === "flow") {
@@ -694,6 +771,9 @@ export default {
             this.resetTrace()
             this.resetBoundary()
             this.resetOrganisations()
+            this.closeConnect()
+            this.closeRemoval()
+            this.connectEnds = null
             this.flushPositions()
             clearTimeout(this.pendingTimer)
             try {
@@ -833,6 +913,15 @@ export default {
 
         // ---- Selection
         selectFromMap(id) {
+            if (this.isProposalEdge(id) || this.pickEndFromMap(id)) {
+                return
+            }
+            if (this.connect.open && id !== null) {
+                if (this.connectRunning) {
+                    return
+                }
+                this.closeConnect()
+            }
             this.select(id)
         },
         selectFromPanel(id) {
@@ -1375,6 +1464,9 @@ export default {
             if (document.querySelector(".modal.show")) {
                 return
             }
+            if (this.escapeConnect()) {
+                return
+            }
             if (this.selectedId) {
                 this.clearSelection()
             } else if (this.lens === "boundary" && this.boundaryFilter !== "all") {
@@ -1418,8 +1510,8 @@ export default {
         // selects the edge carrying that link; `?node=<key>` selects a node; `&finding=<id>` (Needs attention) also
         // highlights what it cuts off, or alone highlights that finding with the overview
         focusFromRoute() {
-            const { link, node, finding, trace, org } = this.$route.query
-            if ((!link && !node && !finding && !trace && !org) || !this.mapReady || !this.topology) {
+            const { link, node, finding, trace, org, setup } = this.$route.query
+            if ((!link && !node && !finding && !trace && !org && !setup) || !this.mapReady || !this.topology) {
                 return
             }
             const query = Object.assign({}, this.$route.query)
@@ -1428,7 +1520,14 @@ export default {
             delete query.finding
             delete query.trace
             delete query.org
+            delete query.setup
             this.$router.replace({ query }).catch(() => {})
+            // `?setup=<job id>` (the Jobs page): that sync link setup, its steps and outcome, in the connect panel
+            if (setup) {
+                this.findingId = null
+                this.openSetupJob(String(setup))
+                return
+            }
             // `?org=<uuid>` (Needs attention): the Organisations lens on that organisation's conflict
             if (org) {
                 this.select(null)
@@ -1753,6 +1852,63 @@ export default {
 }
 
 /* ---- Zoom group, legend: Pivotick's minimap holds the bottom-right corner */
+.sv-hint {
+    position: absolute;
+    top: 64px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    max-width: calc(100% - 140px);
+    padding: 7px 8px 7px 14px;
+    border-radius: 18px;
+    background: #003a5a;
+    color: #fff;
+    font-size: 0.8125rem;
+    box-shadow: 0 4px 14px rgba(0, 58, 90, 0.28);
+}
+
+.sv-hint-icon {
+    color: #30a1db;
+}
+
+.sv-hint kbd {
+    background: rgba(255, 255, 255, 0.16);
+    color: #fff;
+    font-size: 0.6875rem;
+    padding: 1px 5px;
+    box-shadow: none;
+}
+
+.sv-hint-stop {
+    border: 0;
+    border-radius: 12px;
+    padding: 2px 10px;
+    background: #fff;
+    color: #003a5a;
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.sv-hint-stop:hover {
+    background: #e8f1f9;
+}
+
+.sv-hint-fade-enter-active,
+.sv-hint-fade-leave-active {
+    transition: opacity 150ms, transform 150ms;
+}
+
+.sv-hint-fade-enter,
+.sv-hint-fade-leave-to {
+    opacity: 0;
+    transform: translate(-50%, -4px);
+}
+
 .sv-zoom {
     position: absolute;
     right: 12px;

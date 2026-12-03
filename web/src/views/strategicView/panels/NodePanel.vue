@@ -184,6 +184,15 @@
             </button>
             <router-link v-if="node.kind === 'managed'" class="btn btn-sm btn-outline-primary" :to="serverRoute">Server page</router-link>
             <button
+                v-if="node.kind === 'managed' || node.kind === 'other_fleet'"
+                type="button"
+                class="btn btn-sm btn-outline-primary"
+                title="Set up sync from this server to another one you manage"
+                @click="$emit('connect', node.key)"
+            >
+                <i class="fas fa-plug" aria-hidden="true"></i> Connect to…
+            </button>
+            <button
                 v-if="node.kind === 'managed' && traceable"
                 type="button"
                 class="btn btn-sm btn-primary trace"

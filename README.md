@@ -17,6 +17,7 @@ With MISP Fleet Commander, you can diagnose, configure, update, and monitor MISP
 - **Perform batch API operations** across servers.
 - **Drag-and-drop plugin support**, integrated directly into the UI.
 - **See where your data flows** with the *Strategic View*: a map of the sync links between your servers, where an event would go and where it stops, what leaves the servers you manage, and where a real event actually is.
+- **Connect servers from the map**: draw a link between two servers you manage to set up sync between them (a dedicated sync user and its key on one side, the entry on the other, the organisations both need), after seeing what it would carry; remove a link the same way, seeing first what it would stop.
 - **Quickly enroll new servers** via a browser extension.
 - **Built-in usage monitoring**: metric history and charts for every server, with no extra service to run, and a Prometheus endpoint for existing setups.
 - Designed for **flexibility** and ease of use.

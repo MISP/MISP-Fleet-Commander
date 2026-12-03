@@ -60,6 +60,14 @@
                         <i class="fas fa-bookmark mr-1" aria-hidden="true"></i>Saved query
                     </b-button>
                     <b-button
+                        v-if="job.kind === 'sync_link' && job.fleet_id && own && job.params && job.params.action === 'create'"
+                        size="sm"
+                        variant="outline-primary"
+                        :to="{ name: 'strategicView', params: { fleet_id: job.fleet_id }, query: { setup: job.id } }"
+                    >
+                        <i class="fas fa-plug mr-1" aria-hidden="true"></i>Show on the map
+                    </b-button>
+                    <b-button
                         v-if="job.kind === 'event_trace' && job.fleet_id && own"
                         size="sm"
                         variant="outline-primary"
@@ -79,7 +87,7 @@
                     <template v-if="final && own">
                         <!-- A trace is read as a whole on the map: it is only run again on every server -->
                         <b-button
-                            v-if="job.failed > 0 && job.kind !== 'event_trace'"
+                            v-if="job.failed > 0 && job.kind !== 'event_trace' && job.kind !== 'sync_link'"
                             size="sm"
                             variant="primary"
                             :disabled="retrying"

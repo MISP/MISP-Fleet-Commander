@@ -31,6 +31,7 @@ export const JOB_KIND_LABELS = {
     sharing_group_copy: "Sharing group copy",
     mispql_query: "Query",
     event_trace: "Event trace",
+    sync_link: "Sync link",
 }
 
 // The jobs list's status filter: groups of statuses, as the API takes them (comma-separated)

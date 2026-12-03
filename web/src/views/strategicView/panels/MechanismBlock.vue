@@ -37,6 +37,15 @@
             >
                 <i :class="['fas', testing ? 'fa-circle-notch fa-spin' : 'fa-redo-alt']" aria-hidden="true"></i> Test
             </button>
+            <button
+                v-if="canRemove"
+                type="button"
+                class="btn btn-sm btn-outline-danger remove"
+                :title="`Remove this ${mechanism.kind}: see what it would stop first`"
+                @click="$emit('remove')"
+            >
+                <i class="fas fa-unlink" aria-hidden="true"></i> Remove
+            </button>
             <button type="button" class="detail-btn" :aria-expanded="open ? 'true' : 'false'" @click="open = !open">
                 Details <i :class="['fas', 'fa-chevron-down', { flipped: open }]" aria-hidden="true"></i>
             </button>
@@ -77,7 +86,7 @@
                             <div class="form-title">General Settings</div>
                             <div class="d-flex flex-column" style="gap: 0.5em;">
                                 <b-input-group size="sm" prepend="URL">
-                                    <b-form-input :value="connectionForm.url" disabled></b-form-input>
+                                    <b-form-input v-model="connectionForm.url" aria-label="URL of the remote server"></b-form-input>
                                 </b-input-group>
                                 <b-input-group size="sm" prepend="Instance Name">
                                     <b-form-input v-model="connectionForm.name"></b-form-input>
@@ -166,6 +175,7 @@ import { agoLabel, linkTestMixin } from "@/helpers/linkHealth"
 import LevelPill from "./LevelPill.vue"
 import { activityLine } from "../map/boundaryModel"
 import { MECHANISM_META, alsoLabel, mechanismSentence, rulesCount } from "./panelHelpers"
+import { removable } from "../map/provisionModel"
 
 const MATCHED_BY = {
     server_id: "the link the sync user is tied to",
@@ -212,6 +222,10 @@ export default {
         }),
         isLink() {
             return this.mechanism.kind !== "sync_user" && this.mechanism.link_id !== undefined
+        },
+        // A push or pull of an entry on a server we manage (a link to an external server included: our entry)
+        canRemove() {
+            return removable(this.mechanism, this.index)
         },
         domId() {
             return String(this.mechanism.id).replace(/[^A-Za-z0-9_-]/g, "_")
@@ -406,6 +420,8 @@ export default {
 .flags span { font-size: 0.6875rem; padding: 0 8px; border-radius: 10px; background: #eef1f5; color: #495057; line-height: 1.7; }
 .testrow { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .testrow .btn { padding: 0 8px; font-size: 0.75rem; line-height: 1.7; }
+.testrow .remove { border-color: transparent; }
+.testrow .remove:hover, .testrow .remove:focus { border-color: #dc3545; }
 .muted { color: #6c757d; font-size: 0.75rem; }
 .test-error { margin: 8px 0 0; font-size: 0.75rem; color: var(--health-critical-ink, #842029); }
 .detail-btn { margin-left: auto; border: 0; background: transparent; color: #1d71b8; font-size: 0.75rem; display: inline-flex; gap: 4px; align-items: center; cursor: pointer; padding: 2px 0; font-family: inherit; }
