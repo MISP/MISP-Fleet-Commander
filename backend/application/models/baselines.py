@@ -262,21 +262,6 @@ def galaxyLabel(namespace: Optional[str], name: str) -> str:
     return f'{namespace} :: {name}' if namespace else name
 
 
-def knownLabel(type: str, key: str) -> str:
-    """The name of a galaxy or object template MISP ships, from the plugins' lists"""
-    if type == 'galaxy_enabled':
-        from application.plugins.ToggleGalaxy import ALL_GALAXIES
-        for galaxy in ALL_GALAXIES:
-            if str(galaxy.get('uuid', '')).lower() == key:
-                return galaxyLabel(galaxy.get('namespace'), galaxy['name'])
-    if type == 'object_template_active':
-        from application.plugins.ToggleObject import ALL_TEMPLATES
-        for template in ALL_TEMPLATES:
-            if str(template.get('uuid', '')).lower() == key:
-                return template['name']
-    return ''
-
-
 def text(payload: dict, field: str, maxLength: int, name: Optional[str] = None) -> str:
     """`name`: the field to blame, when it is not `field` itself (a part of `expected`)"""
     value = payload.get(field)
@@ -453,7 +438,7 @@ def validateRule(payload: Any, settings: FleetSettings) -> dict:
     return {
         'type': type,
         'key': key,
-        'label': label or knownLabel(type, key),
+        'label': label,
         'expected': expected,
         'comparator': comparator,
         'severity': severity,

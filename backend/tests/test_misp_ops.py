@@ -82,17 +82,35 @@ def test_settings_are_read_and_changed(monkeypatch, ops):
 def test_toggle_object_reports_an_unreachable_server(monkeypatch, ops):
     from application.plugins import ToggleObject as module
     stub(monkeypatch, ops, get=UNREACHABLE)
-    response = module.ToggleObject().action(Server(), {"template_uuids": ["u-active"]}).response()
+    response = module.ToggleObject().action(Server(), {"active": "1", "template_uuids": ["u-active"]}).response()
     assert response["status"] == "fail"
     assert response["error"] == ["Could not list the object templates: Server unreachable"]
 
     posted = []
     stub(monkeypatch, ops, get=TEMPLATES, post=lambda server, url, data: posted.append(data) or Answer(200, {}))
-    response = module.ToggleObject().action(Server(), {"template_uuids": ["U-ACTIVE", "u-missing"]}).response()
+    response = module.ToggleObject().action(Server(), {"active": "0", "template_uuids": ["U-ACTIVE", "u-missing"]}).response()
     assert response["status"] == "success"
     assert response["data"]["data"]["successes"] == ["U-ACTIVE"]
     assert posted == [{"ObjectTemplate": {"data": 2}}]  # The latest version, not the one listed first
     assert response["error"] == ["u-missing - Could not find template with name or UUID `u-missing`"]
+
+
+def test_toggle_object_sets_a_state_instead_of_flipping_it(monkeypatch, ops):
+    """Over a fleet whose servers differ, a blind toggle would leave them still different"""
+    from application.plugins import ToggleObject as module
+    posted = []
+    stub(monkeypatch, ops, get=TEMPLATES, post=lambda server, url, data: posted.append(data) or Answer(200, {}))
+    response = module.ToggleObject().action(Server(), {"active": "1", "template_uuids": ["u-active", "u-inactive"]}).response()
+    assert response["status"] == "success"
+    assert response["data"]["data"]["successes"] == ["u-active", "u-inactive"]
+    assert posted == [{"ObjectTemplate": {"data": 3}}]  # Only the inactive one, at its latest version
+
+    # A job of the former form (`enabled: "0"` meant "toggle") is refused, not read as "deactivate"
+    posted.clear()
+    response = module.ToggleObject().action(Server(), {"enabled": "0", "template_uuids": ["u-active"]}).response()
+    assert response["status"] == "error"
+    assert response["error"] == ["Choose whether the object templates must be active or inactive"]
+    assert posted == []
 
 
 def test_live_mode(monkeypatch, ops):

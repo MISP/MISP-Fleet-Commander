@@ -168,6 +168,11 @@ class BasePlugin:
     def quickAction(self, servers: List[Server], data: Optional[dict]) -> PluginResponse:
         pass
 
+    def actionParameters(self, servers: List[Server]) -> dict:
+        """The action's parameters for these servers, for a plugin whose choices depend on what the servers hold
+        (see `application.models.pluginLists`): {action_parameters, listed, unlisted: [{server_id, name, error}]}"""
+        return {'action_parameters': self.action_parameters, 'listed': len(servers), 'unlisted': []}
+
     def introspection(self):
         return {
             'view': type(self).view != BasePlugin.view,
@@ -175,6 +180,7 @@ class BasePlugin:
             'notifications': type(self).notifications != BasePlugin.notifications,
             'action': type(self).action != BasePlugin.action,
             'quickAction': type(self).quickAction != BasePlugin.quickAction,
+            'dynamicParameters': type(self).actionParameters != BasePlugin.actionParameters,
         }
 
 
@@ -238,6 +244,9 @@ def doAction(server: Server, plugin, data: Optional[dict]) -> dict:
         flaskApp.logger.error('doAction failed for plugin {0}. Error: {1}'.format(plugin['id'], str(e)))
         actionResult = FailPluginResponse({}, [str(e)])
     return actionResult.response()
+
+def getActionParameters(plugin, servers: List[Server]) -> dict:
+    return plugin['instance'].actionParameters(servers)
 
 def doQuickAction(server: Server, plugin, data: Optional[dict]) -> dict:
     pluginInstance = plugin['instance']
