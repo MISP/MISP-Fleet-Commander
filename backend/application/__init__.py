@@ -37,7 +37,9 @@ class FlaskRedisHuey(PriorityRedisHuey):
         def wrapper(fn):
             @wraps(fn)
             def wrapped_task(*fn_args, **fn_kwargs):
-                with self.flaskApp.app_context():
+                # Every run is recorded: the App settings tell from them whether the scheduler runs
+                from application.models.periodicRuns import recording
+                with self.flaskApp.app_context(), recording(fn.__name__):
                     return fn(*fn_args, **fn_kwargs)
 
             return original_periodic_task_decorator(wrapped_task)
@@ -179,6 +181,7 @@ def create_app():
         from application.controllers.queries import BPqueries
         from application.controllers.baselines import BPbaselines
         from application.controllers.prometheus import BPprometheus
+        from application.controllers.appHealth import BPappHealth
         from application.controllers.websocket import registerListeners as registerWSListeners
 
         flaskApp.register_blueprint(BPuser)
@@ -194,6 +197,7 @@ def create_app():
         flaskApp.register_blueprint(BPqueries)
         flaskApp.register_blueprint(BPbaselines)
         flaskApp.register_blueprint(BPprometheus)
+        flaskApp.register_blueprint(BPappHealth)
         registerWSListeners()
 
         from application.compression import compressResponse
