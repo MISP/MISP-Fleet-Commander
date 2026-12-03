@@ -52,4 +52,5 @@ class ToggleGalaxy(BasePlugin):
                 successes.append(galaxy_uuid)
             except mispOps.MispOpError as e:
                 errors.append(f'{galaxy_uuid} - {e.message}')
-        return toggleOutcome('enabled' if state else 'disabled', 'galaxies', successes, errors)
+        return toggleOutcome('enabled' if state else 'disabled', 'galaxies', successes, errors,
+                             attempt='enable' if state else 'disable')

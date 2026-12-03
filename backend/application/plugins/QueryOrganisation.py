@@ -1,4 +1,5 @@
 from typing import List, Optional, Union
+from urllib.parse import quote
 from application.DBModels import Server
 from application.controllers.utils import mispGetRequest, mispPostRequest, mispRequestError, responseJson
 from application.models.plugins import BasePlugin, ErrorPluginResponse, PluginResponse, SuccessPluginResponse, FailPluginResponse
@@ -28,7 +29,7 @@ class QueryOrganisation(BasePlugin):
 
     @classmethod
     def getOrganisation(cls, server: Server, org_name_or_uuid: str) -> PluginResponse:
-        url = f'/organisations/view/{org_name_or_uuid}'
+        url = f"/organisations/view/{quote(org_name_or_uuid.strip(), safe='')}"
         result = mispGetRequest(server, url, rawResponse=True, nocache=True)
         error = mispRequestError(result)
         if isinstance(result, dict):  # The request failed

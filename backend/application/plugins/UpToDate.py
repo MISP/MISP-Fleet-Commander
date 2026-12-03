@@ -1,9 +1,8 @@
-from typing import List, Optional, Union
+from typing import Optional
+from application import redisModel
 from application.DBModels import Server
-from application.controllers.utils import mispGetRequest
 from application.health.versions import GITHUB_LATEST_RELEASE_URL, how_far_behind, latest_release, parse_version
-from application.models.plugins import BasePlugin, PluginResponse, SuccessPluginResponse, FailPluginResponse
-from requests import Response
+from application.models.plugins import BasePlugin, PluginResponse, SuccessPluginResponse
 
 
 class UpToDate(BasePlugin):
@@ -11,9 +10,6 @@ class UpToDate(BasePlugin):
     description = 'Check if the server is up-to-date based on the latest GitHub release'
     icon = 'far fa-arrow-alt-circle-up'
     githubURL = GITHUB_LATEST_RELEASE_URL
-    quickActionName = 'Run Updates'
-    quickActionIcon = 'arrow-up'
-    quickActionVariant = 'outline-primary'
 
     def view(self, server: Server, data: Optional[dict] = {}) -> PluginResponse:
         upToDateStatus = UpToDate.getStatus(server)
@@ -29,21 +25,16 @@ class UpToDate(BasePlugin):
     def index(self, server: Server, data: Optional[dict] = {}) -> PluginResponse:
         return self.view(server, data)
 
-    def quickAction(self, server: Server, data: Optional[dict] = {}) -> Union[PluginResponse, List[PluginResponse]]:
-        updateResult = UpToDate.doUpdate(server)
-        if 'error' in updateResult:
-            return FailPluginResponse({}, updateResult['error'])
-        data = updateResult.json()
-        data['message'] = f"Server `{server.name}` updated"
-        return SuccessPluginResponse(data, None, None, updateResult)
-
-
     @classmethod
     def queryVersion(cls, server: Server) -> str:
-        testConnection = mispGetRequest(server, '/servers/getVersion')
-        if not isinstance(testConnection, dict) or 'error' in testConnection or not testConnection.get('version'):
-            return '?'
-        return testConnection['version']
+        """The version the last connection test got: the fleet table shows one per server, and asking each server
+        again on every load made it as slow as the slowest server"""
+        try:
+            status = redisModel.getServerStatus(server.uuid)
+        except Exception:
+            status = None
+        version = (status or {}).get('version') if isinstance(status, dict) else None
+        return str(version) if version else '?'
 
     @classmethod
     def queryGithub(cls) -> str:
@@ -76,8 +67,3 @@ class UpToDate(BasePlugin):
         if current is None or latest is None:
             return None
         return how_far_behind(current, latest) is None
-
-    @classmethod
-    def doUpdate(cls, server: Server) -> Union[dict, Response]:
-        # return mispPostRequest(server, '/servers/update', rawResponse=True, nocache=True)
-        return mispGetRequest(server, '/servers/getVersion', rawResponse=True, nocache=True)

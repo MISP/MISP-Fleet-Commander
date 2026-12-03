@@ -52,4 +52,5 @@ class ToggleTaxonomy(BasePlugin):
                 successes.append(taxonomy)
             except mispOps.MispOpError as e:
                 errors.append(f'{taxonomy} - {e.message}')
-        return toggleOutcome('enabled' if state else 'disabled', 'taxonomies', successes, errors)
+        return toggleOutcome('enabled' if state else 'disabled', 'taxonomies', successes, errors,
+                             attempt='enable' if state else 'disable')

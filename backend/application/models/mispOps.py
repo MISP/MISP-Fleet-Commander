@@ -157,21 +157,45 @@ def parseObjectTemplates(templateRecords: list) -> Dict[str, dict]:
     }
 
 
-def toggleObjectTemplate(server, templateId: int) -> None:
-    """MISP only offers a toggle: the template's state flips"""
-    post(server, '/ObjectTemplates/activate', {'ObjectTemplate': {'data': templateId}})
+def toggleObjectTemplate(server, templateId: int) -> Optional[bool]:
+    """MISP only offers a toggle: the template's state flips. Whether it is now active, as MISP's answer says
+    (`Template activated.` / `Template disabled.`), None when the answer does not tell"""
+    response = post(server, '/ObjectTemplates/activate', {'ObjectTemplate': {'data': templateId}})
+    answer = responseJson(response)
+    said = str(answer.get('success') or '').lower() if isinstance(answer, dict) else ''
+    if 'activated' in said:
+        return True
+    if 'disabled' in said:
+        return False
+    return None
 
 
 def setObjectTemplateActive(server, uuid: str, active: bool, templates: Optional[Dict[str, dict]] = None) -> bool:
-    """Whether the template had to be toggled. `templates` (from `objectTemplates`) saves listing them again"""
+    """Whether the template had to be toggled. `templates` (from `objectTemplates`) saves listing them again. MISP
+    can only flip a template, so its state is read first, and the state MISP reports afterwards is checked: a
+    template changed by someone else in between ends up flipped the wrong way"""
     templates = templates if templates is not None else objectTemplates(server)
     template = templates.get(uuidKey(uuid))
     if template is None:
         raise MispOpError(f'Could not find object template `{uuid}`')
     if template['active'] == active:
         return False
-    toggleObjectTemplate(server, template['id'])
+    now = toggleObjectTemplate(server, template['id'])
+    if now is not None and now != active:
+        raise MispOpError(f"MISP reports the template {'active' if now else 'inactive'}: it changed in the meantime, "
+                          f"run the action again")
     return True
+
+
+# Roles, by id
+
+ROLE_INDEX = ('/roles/index', 'Role', 'roles')
+
+
+def roles(server) -> Dict[int, dict]:
+    """id → {id, name}"""
+    return {int(role['id']): {'id': int(role['id']), 'name': role.get('name') or ''}
+            for role in listing(server, *ROLE_INDEX)}
 
 
 # Settings

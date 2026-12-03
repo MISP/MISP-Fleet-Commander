@@ -53,4 +53,5 @@ class ToggleObject(BasePlugin):
                 successes.append(template_uuid)
             except mispOps.MispOpError as e:
                 errors.append(f'{template_uuid} - {e.message}')
-        return toggleOutcome('activated' if active else 'deactivated', 'templates', successes, errors)
+        return toggleOutcome('activated' if active else 'deactivated', 'templates', successes, errors,
+                             attempt='activate' if active else 'deactivate')

@@ -2,7 +2,7 @@ from typing import List, Optional, Union
 from application.DBModels import Server
 from application.controllers.utils import responseJson
 from application.models import mispOps
-from application.models.plugins import BasePlugin, PluginResponse, SuccessPluginResponse, FailPluginResponse
+from application.models.plugins import BasePlugin, ErrorPluginResponse, PluginResponse, SuccessPluginResponse, FailPluginResponse
 
 
 class LiveMode(BasePlugin):
@@ -25,8 +25,21 @@ class LiveMode(BasePlugin):
         return self.view(server, data)
 
     def action(self, server: Server, data: Optional[dict] = {}) -> Union[PluginResponse, List[PluginResponse]]:
-        selectedState = str(data.get('enabled', True)).strip().lower() in ('1', 'true', 'on')
+        selectedState = LiveMode.chosenState(data.get('enabled'))
+        if selectedState is None:
+            # Never guessed: read as OFF, an empty form would lock the users out of every server it runs on
+            return ErrorPluginResponse({}, ['Choose whether Live Mode must be ON or OFF'])
         return LiveMode.toggleLiveMode(server, selectedState)
+
+    @classmethod
+    def chosenState(cls, value) -> Optional[bool]:
+        """ON or OFF as chosen, None when nothing (recognisable) was chosen"""
+        word = str(value).strip().lower() if value is not None and not isinstance(value, bool) else value
+        if word in (True, '1', 'true', 'on'):
+            return True
+        if word in (False, '0', 'false', 'off'):
+            return False
+        return None
 
     @classmethod
     def getLiveModeFromServer(cls, server: Server) -> Union[bool, None]:
