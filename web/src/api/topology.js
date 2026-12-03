@@ -33,6 +33,11 @@ export default {
     boundary(fleetID) {
         return request(common.getClient().get(`/fleets/${fleetID}/boundary`))
     },
+    // The organisations the fleet's servers don't agree on, and the flows carrying them → `{compared, not_compared,
+    // conflicts, edges}`
+    organisations(fleetID) {
+        return request(common.getClient().get(`/fleets/${fleetID}/organisations`))
+    },
     // `positions`: node key → {x, y}; `replace` drops every other saved position (Re-arrange)
     saveLayout(fleetID, positions, replace = false) {
         return request(common.getClient().put(`/fleets/${fleetID}/layout`, { positions, replace }))

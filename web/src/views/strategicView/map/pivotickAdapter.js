@@ -4,6 +4,7 @@
 import { COLORS, degrees, displayLabels, edgeVisual, nodeVisual } from "./mapModel"
 import { flowEdgeVisual, flowNodeVisual } from "./flowModel"
 import { boundaryEdgeVisual, boundaryNodeVisual } from "./boundaryModel"
+import { orgEdgeVisual, orgNodeVisual } from "./orgModel"
 import { traceNodeVisual } from "./traceModel"
 
 export const REDUNDANCY_MARKER = "mfcRedundancy"
@@ -22,6 +23,12 @@ export function flowNodeStyle(node, degree, label, state) {
 // The same node at the boundary (`state`: see boundaryModel's NODE_STATE_LABEL)
 export function boundaryNodeStyle(node, degree, label, state) {
     return nodeStyleOf(boundaryNodeVisual(node, degree, label, state))
+}
+
+// The same node in the Organisations lens (`state`: see orgModel's NODE_STATE_LABEL; `variant`: its position in the
+// picked conflict, or null)
+export function orgNodeStyle(node, degree, label, state, variant) {
+    return nodeStyleOf(orgNodeVisual(node, degree, label, state, variant))
 }
 
 // The same node in a real event's trace (`state`: see traceModel's TRACE_STATE_LABEL; `blocked`: on its blocklist)
@@ -74,6 +81,11 @@ export function flowEdgeStyle(edge, state) {
 // The same edge at the boundary (`entry`: boundaryModel's edgeState)
 export function boundaryEdgeStyle(edge, entry) {
     return edgeStyleOf(boundaryEdgeVisual(edge, entry))
+}
+
+// The same edge in the Organisations lens (`state`: see orgModel's EDGE_STATE_LABEL)
+export function orgEdgeStyle(edge, state) {
+    return edgeStyleOf(orgEdgeVisual(edge, state))
 }
 
 function edgeStyleOf(visual) {

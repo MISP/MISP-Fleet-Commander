@@ -77,13 +77,14 @@ export function actionMeta(action) {
 }
 
 // Where "Show on map" goes: the issue's fleet on the Strategic View, its link or server selected, its finding
-// highlighted (`issue.map`: {fleet_id, link?, node?, finding?})
+// highlighted, or its organisation's conflict in the Organisations lens (`issue.map`: {fleet_id, link?, node?, finding?,
+// org?})
 export function mapRoute(place) {
     if (!place || place.fleet_id === undefined || place.fleet_id === null) {
         return null
     }
     const query = {}
-    for (const name of ["link", "node", "finding"]) {
+    for (const name of ["link", "node", "finding", "org"]) {
         if (place[name]) {
             query[name] = String(place[name])
         }

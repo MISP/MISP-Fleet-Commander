@@ -23,10 +23,13 @@ import {
     boundaryNodeSignature, live,
 } from "./boundaryModel"
 import { TRACE_STATE_LABEL, copyText, traceNodeSignature } from "./traceModel"
+import {
+    EDGE_STATE_LABEL as ORG_EDGE_LABEL, NODE_STATE_LABEL as ORG_NODE_LABEL, orgEdgeSignature, orgEdgeVisual, orgNodeSignature, variantLabel,
+} from "./orgModel"
 import { completePositions, settleOutside } from "./layoutPlacement"
 import {
-    boundaryEdgeStyle, boundaryNodeStyle, edgeStyle, flowEdgeStyle, flowNodeStyle, graphOptions, nodeStyle, rawEdge, rawGraph, rawNode,
-    traceNodeStyle,
+    boundaryEdgeStyle, boundaryNodeStyle, edgeStyle, flowEdgeStyle, flowNodeStyle, graphOptions, nodeStyle, orgEdgeStyle, orgNodeStyle, rawEdge,
+    rawGraph, rawNode, traceNodeStyle,
 } from "./pivotickAdapter"
 
 const HULL_RULE = {
@@ -67,7 +70,8 @@ export default {
         focus: { type: Object, default: null },
         // A lens drawn over the map: a flow (flowModel's analyseFlow: {status, edgeStates, nodes}), a real event's
         // trace (traceModel's analyseTrace: {kind: "trace", status, blocked, byKey, edgeStates as a flow's}) or the
-        // boundary (boundaryModel's analyseBoundary: {kind: "boundary", nodeStates, edgeStates, byNode}); null = base map
+        // boundary (boundaryModel's analyseBoundary: {kind: "boundary", nodeStates, edgeStates, byNode}) or the organisations
+        // (orgModel's analyseOrganisations: {kind: "organisations", nodeStates, edgeStates, variantOf, …}); null = base map
         overlay: { type: Object, default: null },
         hullLabel: { type: String, default: "" },
         // Pixels of the canvas covered by floating controls: fitting and revealing keep clear of them
@@ -386,6 +390,11 @@ export default {
                 const state = overlay.nodeStates.get(node.key) || "inside"
                 return { signature: boundaryNodeSignature(node, degree, label, state), style: () => boundaryNodeStyle(node, degree, label, state) }
             }
+            if (overlay && overlay.kind === "organisations") {
+                const state = overlay.nodeStates.get(node.key) || "outside"
+                const variant = overlay.variantOf.has(node.key) ? overlay.variantOf.get(node.key) : null
+                return { signature: orgNodeSignature(node, degree, label, state, variant), style: () => orgNodeStyle(node, degree, label, state, variant) }
+            }
             if (overlay && overlay.kind === "trace") {
                 const state = overlay.status.get(node.key) || "outside"
                 const blocked = overlay.blocked.has(node.key)
@@ -402,6 +411,10 @@ export default {
             if (overlay && overlay.kind === "boundary") {
                 const entry = overlay.edgeStates.get(edge.id) || { state: "inside" }
                 return { signature: boundaryEdgeSignature(edge, entry), style: () => boundaryEdgeStyle(edge, entry) }
+            }
+            if (overlay && overlay.kind === "organisations") {
+                const state = overlay.edgeStates.get(edge.id) || "quiet"
+                return { signature: orgEdgeSignature(edge, state), style: () => orgEdgeStyle(edge, state) }
             }
             if (overlay) {
                 const state = overlay.edgeStates.get(edge.id) || "untouched"
@@ -599,6 +612,10 @@ export default {
                     box.appendChild(this.traceTipLine(id))
                     return box
                 }
+                if (this.overlay && this.overlay.kind === "organisations") {
+                    box.appendChild(this.orgTipLine(id))
+                    return box
+                }
                 if (this.overlay) {
                     box.appendChild(this.flowTipLine(id))
                     return box
@@ -626,6 +643,10 @@ export default {
                 const uncertain = entry.uncertain ? " · inferred or untested" : ""
                 line.appendChild(document.createTextNode(BOUNDARY_EDGE_LABEL[entry.state] + uncertain))
                 box.appendChild(line)
+                return box
+            }
+            if (this.overlay && this.overlay.kind === "organisations") {
+                box.appendChild(this.orgEdgeTipLine(edge))
                 return box
             }
             if (this.overlay) {
@@ -663,6 +684,44 @@ export default {
                 parts.push(`${out} out, ${mine.length - out} in`)
             }
             return el("div", `fleet-map-tip-state fleet-map-tip-boundary-${state}`, parts.join(" · "))
+        },
+        // "Holds a copy of an organisation · 2 conflicts"; a conflict picked: "Holds it · 11111111… as “CIRCL”"
+        orgTipLine(key) {
+            const overlay = this.overlay
+            const state = overlay.nodeStates.get(key) || "outside"
+            const parts = [ORG_NODE_LABEL[state]]
+            const picked = overlay.picked
+            if (picked && (state === "variant" || state === "copy")) {
+                const held = picked.variants
+                    .map((variant) => ({ variant, holder: variant.servers.find((entry) => entry.node === key) }))
+                    .filter((entry) => entry.holder)
+                parts[0] = state === "copy" ? "Holds it twice" : "Holds it"
+                parts.push(held.map((entry) => (picked.kind === "uuid" ? `${variantLabel(picked, entry.variant)} as “${entry.holder.name}”` : `as “${entry.holder.name}”`)).join(", "))
+            } else if (!picked && state !== "agrees") {
+                const count = (overlay.byNode.get(key) || []).length
+                if (count > 0) {
+                    parts.push(`${count} conflict${count === 1 ? "" : "s"}`)
+                }
+            }
+            return el("div", `fleet-map-tip-state fleet-map-tip-org-${state}`, parts.join(" · "))
+        },
+        // The state of a flow, then the organisations it carries across
+        orgEdgeTipLine(edge) {
+            const overlay = this.overlay
+            const state = overlay.edgeStates.get(edge.id) || "quiet"
+            const wrap = el("div", "fleet-map-tip-org-edge")
+            const line = el("div", "fleet-map-tip-sub")
+            const mark = el("span", "fleet-map-tip-dot")
+            mark.style.background = orgEdgeVisual(edge, state).color
+            line.appendChild(mark)
+            line.appendChild(document.createTextNode(ORG_EDGE_LABEL[state]))
+            wrap.appendChild(line)
+            const carried = (overlay.byEdge.get(edge.id) || []).filter((entry) => !overlay.picked || entry.conflict.id === overlay.picked.id)
+            if (carried.length) {
+                const names = [...new Set(carried.map((entry) => entry.item.name))]
+                wrap.appendChild(el("div", "fleet-map-tip-sub", names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ")))
+            }
+            return wrap
         },
         // "Holds it · Synced copy · published · All communities" / "Should hold it, doesn't · on its event blocklist"
         traceTipLine(key) {
@@ -889,6 +948,23 @@ export default {
 
 .fleet-map-tip-boundary-quiet,
 .fleet-map-tip-boundary-inside {
+    color: #616263;
+}
+
+.fleet-map-tip-org-copy,
+.fleet-map-tip-org-conflict {
+    color: #9a6b00;
+}
+
+.fleet-map-tip-org-variant,
+.fleet-map-tip-org-renamed {
+    color: #29235c;
+}
+
+.fleet-map-tip-org-agrees,
+.fleet-map-tip-org-absent,
+.fleet-map-tip-org-not_compared,
+.fleet-map-tip-org-outside {
     color: #616263;
 }
 

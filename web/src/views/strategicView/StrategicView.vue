@@ -10,7 +10,7 @@
                 :positions="savedPositions"
                 :selected-id="selectedId"
                 :focus="mapFocus"
-                :overlay="flowView || traceView || boundaryView"
+                :overlay="flowView || traceView || boundaryView || orgView"
                 :hull-label="hullLabel"
                 :insets="insets"
                 @select="selectFromMap"
@@ -216,6 +216,33 @@
                         @switch-fleet="switchFleet"
                     ></BoundarySummary>
                 </div>
+                <div
+                    v-else-if="!selectedId && lens === 'organisations'"
+                    :key="orgView && orgView.picked ? 'org-conflict' : 'organisations'"
+                    ref="overviewScroll"
+                    class="sv-column-body"
+                    @scroll.passive="overviewScroll = $event.target.scrollTop"
+                >
+                    <OrgConflict
+                        v-if="topology && orgView && orgView.picked"
+                        :key="orgView.picked.id"
+                        :topology="topology"
+                        :conflict="orgView.picked"
+                        @pick="pickConflict"
+                        @select="selectFromPanel"
+                    ></OrgConflict>
+                    <OrgSummary
+                        v-else-if="topology"
+                        :topology="topology"
+                        :view="orgView"
+                        :filter="orgFilter"
+                        :loading="orgLoading"
+                        :error="orgError"
+                        @filter="setOrgFilter"
+                        @pick="pickConflict"
+                        @select="selectFromPanel"
+                    ></OrgSummary>
+                </div>
                 <div v-else-if="!selectedId" key="overview" ref="overviewScroll" class="sv-column-body" @scroll.passive="overviewScroll = $event.target.scrollTop">
                     <template v-if="topology">
                         <OverviewSection :topology="topology"></OverviewSection>
@@ -236,6 +263,15 @@
                         @select="selectFromPanel"
                         @trace="traceFrom"
                     ></BoundarySelection>
+                    <OrgSelection
+                        v-if="lens === 'organisations' && orgView"
+                        :key="`org:${selectedId}`"
+                        :topology="topology"
+                        :view="orgView"
+                        :selected-id="selectedId"
+                        @pick="pickConflict"
+                        @select="selectFromPanel"
+                    ></OrgSelection>
                     <TraceSelection
                         v-if="traceView && selectedNode"
                         :key="`trace:${selectedId}`"
@@ -307,6 +343,7 @@ import { KIND_LABEL, allFindings, edgeImpact, edgeOfLink, findingFocus, findings
 import { analyseFlow, apiQuery, defaultSource, emptyQuery, flowFocus, pathTo, queryReady, restoreQuery, withSource } from "@/views/strategicView/map/flowModel"
 import { FILTERS as BOUNDARY_FILTERS, analyseBoundary, boundaryFocus, selectionFocus } from "@/views/strategicView/map/boundaryModel"
 import { TRACE_KEY, analyseTrace, jobFinished, traceAnswers, traceFocus, traceOrigin, tracePath, traceQuery as traceFlowBody } from "@/views/strategicView/map/traceModel"
+import { FILTERS as ORG_FILTERS, analyseOrganisations, orgFocus, orgSelectionFocus } from "@/views/strategicView/map/orgModel"
 import OverviewSection from "@/views/strategicView/panels/OverviewSection.vue"
 import BoundarySummary from "@/views/strategicView/panels/BoundarySummary.vue"
 import BoundarySelection from "@/views/strategicView/panels/BoundarySelection.vue"
@@ -317,6 +354,9 @@ import FindingsSection from "@/views/strategicView/panels/FindingsSection.vue"
 import TraceForm from "@/views/strategicView/panels/TraceForm.vue"
 import TraceResult from "@/views/strategicView/panels/TraceResult.vue"
 import TraceSelection from "@/views/strategicView/panels/TraceSelection.vue"
+import OrgConflict from "@/views/strategicView/panels/OrgConflict.vue"
+import OrgSelection from "@/views/strategicView/panels/OrgSelection.vue"
+import OrgSummary from "@/views/strategicView/panels/OrgSummary.vue"
 import NodePanel from "@/views/strategicView/panels/NodePanel.vue"
 import LinkPanel from "@/views/strategicView/panels/LinkPanel.vue"
 import MapLegend from "@/views/strategicView/panels/MapLegend.vue"
@@ -334,6 +374,7 @@ const LENSES = [
     { value: "map", label: "Map", icon: "fas fa-map", title: "The fleet's flows and their health" },
     { value: "flow", label: "Flow", icon: "fas fa-route", title: "Where an event would go, and where it stops" },
     { value: "boundary", label: "Boundary", icon: "far fa-object-ungroup", title: "What crosses the edge of the servers you manage, and through which filters" },
+    { value: "organisations", label: "Organisations", icon: "fas fa-building", title: "Organisations your servers don't agree on, and the flows where sync makes copies of them" },
 ]
 const LENS_VALUES = LENSES.map((entry) => entry.value)
 // The Flow lens traces an event like this one (nothing is asked from the servers), or a real event found by its UUID
@@ -375,6 +416,9 @@ export default {
         TraceForm,
         TraceResult,
         TraceSelection,
+        OrgConflict,
+        OrgSelection,
+        OrgSummary,
         NodePanel,
         LinkPanel,
         MapLegend,
@@ -418,6 +462,14 @@ export default {
             boundaryLoading: false,
             boundaryError: "",
             boundaryFilter: "all",
+            // The organisations the fleet's servers don't agree on, the conflict the column shows, and the kind it lists
+            organisations: null,
+            orgLoading: false,
+            orgError: "",
+            orgFilter: "all",
+            orgPicked: null,
+            // An organisation asked for by `?org=<uuid>` while the lens was still reading its answer
+            orgWanted: null,
             // A real event looked up on every server (a job the jobs store keeps current), the copy it is traced from
             // when the viewer picked one, and the engine's answers from there ("as configured" and "as they are now")
             flowKinds: FLOW_KINDS,
@@ -444,6 +496,7 @@ export default {
         this.flowTimer = null
         this.flowToken = 0
         this.boundaryToken = 0
+        this.orgToken = 0
         this.traceToken = 0
     },
     computed: {
@@ -471,7 +524,7 @@ export default {
         // The deep link in the URL (see focusFromRoute), as one value: a URL carrying a link and a finding is applied once
         routeFocusKey() {
             const query = this.$route.query
-            return [query.link, query.node, query.finding, query.trace].map(value => value || "").join("|")
+            return [query.link, query.node, query.finding, query.trace, query.org].map(value => value || "").join("|")
         },
         activeFinding() {
             return this.topology && this.findingId ? allFindings(this.topology).find(f => f.id === this.findingId) || null : null
@@ -527,6 +580,12 @@ export default {
             }
             return analyseBoundary(this.topology, this.boundary, this.index)
         },
+        orgView() {
+            if (this.lens !== "organisations" || !this.topology || !this.organisations) {
+                return null
+            }
+            return analyseOrganisations(this.topology, this.organisations, this.index, this.orgPicked)
+        },
         // What stays bright: in Flow, the event's way (to the selection when there is one); in Boundary, what crosses
         // (the selection's crossings, or those the column's filter keeps); else a finding
         mapFocus() {
@@ -548,11 +607,20 @@ export default {
                 }
                 return this.selectedId ? selectionFocus(this.boundaryView, this.selectedId, this.index) : boundaryFocus(this.boundaryView, this.boundaryFilter)
             }
+            if (this.lens === "organisations") {
+                if (!this.orgView) {
+                    return null
+                }
+                return this.selectedId ? orgSelectionFocus(this.orgView, this.selectedId, this.index) : orgFocus(this.orgView, this.orgFilter)
+            }
             return this.impactFindings ? findingsFocus(this.topology, this.impactFindings, this.index) : this.findingFocus
         },
         backLabel() {
             if (this.lens === "flow") {
                 return "Flow"
+            }
+            if (this.lens === "organisations") {
+                return this.orgView && this.orgView.picked ? this.orgView.picked.name : "Organisations"
             }
             return this.lens === "boundary" ? "Boundary" : "Overview & findings"
         },
@@ -625,6 +693,7 @@ export default {
             this.resetFlow()
             this.resetTrace()
             this.resetBoundary()
+            this.resetOrganisations()
             this.flushPositions()
             clearTimeout(this.pendingTimer)
             try {
@@ -641,6 +710,8 @@ export default {
                     this.startFlow()
                 } else if (this.lens === "boundary") {
                     this.loadBoundary()
+                } else if (this.lens === "organisations") {
+                    this.loadOrganisations()
                 }
             } catch (error) {
                 this.topology = null
@@ -670,6 +741,8 @@ export default {
                     this.refreshFlow()
                     if (this.lens === "boundary") {
                         this.loadBoundary()
+                    } else if (this.lens === "organisations") {
+                        this.loadOrganisations()
                     }
                 }
             } catch (error) {
@@ -822,6 +895,92 @@ export default {
             } else {
                 this.boundaryToken += 1
                 this.boundaryLoading = false
+            }
+            if (lens === "organisations") {
+                this.loadOrganisations()
+            } else {
+                this.orgToken += 1
+                this.orgLoading = false
+                this.orgWanted = null
+            }
+        },
+
+        // ---- The Organisations lens: asked when the lens opens and after every change of the map (a change of what
+        // the fleet's servers list is one); an answer for an older question is dropped
+        async loadOrganisations() {
+            const fleet = this.selectedFleet
+            if (!fleet || !this.topology) {
+                return
+            }
+            const token = ++this.orgToken
+            this.orgLoading = true
+            this.orgError = ""
+            try {
+                const answer = await topologyApi.organisations(fleet.id)
+                if (token !== this.orgToken) {
+                    return
+                }
+                this.organisations = Object.freeze(answer)
+                // A conflict that cleared since: back to the list
+                if (this.orgPicked && !(answer.conflicts || []).some(conflict => conflict.id === this.orgPicked)) {
+                    this.orgPicked = null
+                }
+                this.applyWantedOrganisation()
+            } catch (error) {
+                if (token === this.orgToken) {
+                    this.organisations = null
+                    this.orgError = typeof error === "string" ? error : "The server did not answer."
+                    this.orgWanted = null
+                }
+            } finally {
+                if (token === this.orgToken) {
+                    this.orgLoading = false
+                }
+            }
+        },
+        resetOrganisations() {
+            this.orgToken += 1
+            this.organisations = null
+            this.orgLoading = false
+            this.orgError = ""
+            this.orgFilter = "all"
+            this.orgPicked = null
+            this.orgWanted = null
+        },
+        setOrgFilter(filter) {
+            this.orgFilter = ORG_FILTERS[filter] ? filter : "all"
+            if (this.orgFilter !== "all" && this.$refs.map && this.mapFocus && this.mapFocus.nodes.size) {
+                this.$refs.map.revealKeys(this.mapFocus.nodes)
+            }
+        },
+        // The column shows one conflict (null: the list); its servers come into view
+        pickConflict(id) {
+            if (this.selectedId) {
+                this.select(null)
+            }
+            this.columnTransition = id ? "sv-forward" : "sv-backward"
+            this.orgPicked = id || null
+            this.$nextTick(() => {
+                if (id && this.$refs.map && this.mapFocus && this.mapFocus.nodes.size) {
+                    this.$refs.map.revealKeys(this.mapFocus.nodes)
+                }
+            })
+        },
+        // `?org=<uuid>` (Needs attention), once the lens has its answer: the conflict that organisation is in
+        applyWantedOrganisation() {
+            const uuid = this.orgWanted
+            if (!uuid || !this.orgView) {
+                return
+            }
+            this.orgWanted = null
+            const conflict = this.orgView.byUuid.get(uuid)
+            if (conflict) {
+                this.pickConflict(conflict.id)
+            } else {
+                this.$bvToast.toast("The servers of this fleet agree on that organisation now.", {
+                    title: "Cleared since",
+                    variant: "info",
+                })
             }
         },
 
@@ -1220,6 +1379,10 @@ export default {
                 this.clearSelection()
             } else if (this.lens === "boundary" && this.boundaryFilter !== "all") {
                 this.boundaryFilter = "all"
+            } else if (this.lens === "organisations" && this.orgPicked) {
+                this.pickConflict(null)
+            } else if (this.lens === "organisations" && this.orgFilter !== "all") {
+                this.orgFilter = "all"
             } else if (this.findingId) {
                 this.findingId = null
             }
@@ -1255,8 +1418,8 @@ export default {
         // selects the edge carrying that link; `?node=<key>` selects a node; `&finding=<id>` (Needs attention) also
         // highlights what it cuts off, or alone highlights that finding with the overview
         focusFromRoute() {
-            const { link, node, finding, trace } = this.$route.query
-            if ((!link && !node && !finding && !trace) || !this.mapReady || !this.topology) {
+            const { link, node, finding, trace, org } = this.$route.query
+            if ((!link && !node && !finding && !trace && !org) || !this.mapReady || !this.topology) {
                 return
             }
             const query = Object.assign({}, this.$route.query)
@@ -1264,7 +1427,22 @@ export default {
             delete query.node
             delete query.finding
             delete query.trace
+            delete query.org
             this.$router.replace({ query }).catch(() => {})
+            // `?org=<uuid>` (Needs attention): the Organisations lens on that organisation's conflict
+            if (org) {
+                this.select(null)
+                this.findingId = null
+                this.orgWanted = String(org)
+                if (this.lens === "organisations") {
+                    if (this.organisations && !this.orgLoading) {
+                        this.applyWantedOrganisation()
+                    }
+                } else {
+                    this.setLens("organisations")
+                }
+                return
+            }
             // `?trace=<job id>` (the Jobs page): that trace in the Flow lens
             if (trace) {
                 this.select(null)
@@ -1386,7 +1564,7 @@ export default {
             }
         },
         routeFocusKey(key) {
-            if (key !== "|||") {
+            if (key !== "||||") {
                 this.focusFromRoute()
             }
         },

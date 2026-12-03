@@ -23,6 +23,7 @@ import { COLORS } from "../map/mapModel"
 import { FLOW_COLORS as F } from "../map/flowModel"
 import { BOUNDARY_COLORS as B } from "../map/boundaryModel"
 import { TRACE_COLORS as T } from "../map/traceModel"
+import { ORG_COLORS as O } from "../map/orgModel"
 
 const C = COLORS
 
@@ -171,6 +172,39 @@ const BOUNDARY_GROUPS = [
     },
 ]
 
+// Organisations: a corner badge holding two small overlapping squares (a copy) or a question mark (not compared)
+const COPY_GLYPH = `<circle cx="24" cy="3" r="4.2" fill="${O.conflict}" stroke="#fff"/>`
+    + `<rect x="21.6" y="0.9" width="2.9" height="2.9" fill="none" stroke="#fff" stroke-width="0.8"/>`
+    + `<rect x="23.4" y="2.4" width="2.9" height="2.9" fill="${O.conflict}" stroke="#fff" stroke-width="0.8"/>`
+const UNKNOWN_GLYPH = `<circle cx="24" cy="3" r="4.2" fill="${C.grey}" stroke="#fff"/>`
+    + `<text x="24" y="5.2" text-anchor="middle" font-size="6" font-weight="700" fill="#fff">?</text>`
+
+// One disc per variant colour, side by side
+function variants() {
+    return O.variants.map((color, i) => `<circle cx="${5 + i * 8}" cy="8" r="3.4" fill="${color}" stroke="${color}"/>`).join("")
+}
+
+const ORG_GROUPS = [
+    {
+        title: "Servers",
+        rows: [
+            { label: "Holds a copy", svg: node("#fff", O.conflict, 3.2, 1, COPY_GLYPH) },
+            { label: "Another UUID than most", svg: node("#fff", O.conflict, 3, 1) },
+            { label: "Agrees with most", svg: node(C.managedFill, C.indigo, 2.4, 1) },
+            { label: "Not compared", svg: node(O.notComparedFill, C.grey, 1.8, 1, UNKNOWN_GLYPH) },
+            { label: "Picked: its UUIDs or names", svg: variants() },
+        ],
+    },
+    {
+        title: "Flows",
+        rows: [
+            { label: "Its events land in a copy", svg: flow(O.conflict, 3, 1, false, false) },
+            { label: "The first event makes a copy", svg: flow(O.conflict, 2.2, 0.95, true, false) },
+            { label: "Nothing conflicting crosses", svg: flow(C.grey, 1, 0.4, false, false) },
+        ],
+    },
+]
+
 export default {
     name: "PanelMapLegend",
     props: {
@@ -192,6 +226,9 @@ export default {
             if (this.lens === "trace") {
                 return TRACE_GROUPS
             }
+            if (this.lens === "organisations") {
+                return ORG_GROUPS
+            }
             return this.lens === "boundary" ? BOUNDARY_GROUPS : GROUPS
         },
         note() {
@@ -200,6 +237,9 @@ export default {
             }
             if (this.lens === "trace") {
                 return "Fill = what the server holds; edges = what the configuration predicts."
+            }
+            if (this.lens === "organisations") {
+                return "Compared between the servers of this fleet. MISP matches organisations by UUID."
             }
             return this.lens === "boundary" ? "Diamond = filters at the sender." : "Arrow = direction of data flow."
         },
