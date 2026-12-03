@@ -50,12 +50,25 @@
             :highlight-key="highlightKey"
             :loading="loading"
             :load-error="loadError"
+            :app="appNav"
             @change="setDraft"
             @revert="revert"
             @reset-default="resetToDefault"
             @clear-query="query = ''"
             @retry="refreshSettings"
-        ></settingView>
+        >
+            <template #app>
+                <AppPanel
+                    :status="appStatus"
+                    :loading="appLoading"
+                    :error="appError"
+                    :connected="wsConnected"
+                    :query="query"
+                    @refresh="refreshApp"
+                    @updated="(status) => appStatus = status"
+                ></AppPanel>
+            </template>
+        </settingView>
 
         <template #modal-footer="{ close }">
             <div class="settings-footer">
@@ -74,6 +87,9 @@
                     <template v-else-if="savedCount > 0">
                         <i class="fas fa-circle-check status-saved" aria-hidden="true"></i>
                         <span>{{ savedCount === 1 ? "Change saved" : `${savedCount} changes saved` }}</span>
+                    </template>
+                    <template v-else-if="activePanel === appPanel && !query.trim()">
+                        <span class="text-muted">Maintenance actions apply at once.</span>
                     </template>
                     <template v-else>
                         <span class="text-muted">Changes apply once saved.</span>
@@ -102,12 +118,16 @@
 <script>
 import { mapGetters } from "vuex"
 import settingView from "@/components/ui/SettingsView.vue"
+import appHealthApi from "@/api/appHealth"
+import AppPanel from "./AppPanel.vue"
+import { APP_PANEL, allChecks, filterApp, summarize } from "./appHealthModel"
 import { OPEN_SETTINGS_EVENT, groupSettings, isSameValue, saveInOrder, toSaved, validateValue } from "./settingsModel"
 
 export default {
     name: "TheSettingsModal",
     components: {
         settingView,
+        AppPanel,
     },
     data: function () {
         return {
@@ -127,6 +147,11 @@ export default {
             confirmingClose: false,
             // Scrolling to a setting only works once the modal is displayed
             shown: false,
+            appPanel: APP_PANEL,
+            // The health of the app (administrators): fetched each time the modal opens
+            appStatus: null,
+            appLoading: false,
+            appError: null,
         }
     },
     computed: {
@@ -134,7 +159,19 @@ export default {
             getSettings: "settings/getSettings",
             settingValues: "settings/settingValues",
             isAdmin: "auth/isAdmin",
+            wsConnected: "websocket/wsConnected",
         }),
+        appNav() {
+            if (!this.isAdmin) {
+                return null
+            }
+            const checks = allChecks(this.appStatus, this.wsConnected)
+            return {
+                status: this.appStatus ? summarize(checks).status : null,
+                loading: this.appLoading,
+                matches: this.appStatus ? filterApp(checks, this.query).count : 0,
+            }
+        },
         groups() {
             return groupSettings(this.getSettings)
         },
@@ -180,6 +217,23 @@ export default {
                 })
                 .finally(() => {
                     this.loading = false
+                })
+        },
+        refreshApp() {
+            if (!this.isAdmin || this.appLoading) {
+                return Promise.resolve()
+            }
+            this.appLoading = true
+            return appHealthApi.status()
+                .then((status) => {
+                    this.appStatus = status
+                    this.appError = null
+                })
+                .catch((error) => {
+                    this.appError = typeof error === "string" ? error : "the server did not answer"
+                })
+                .finally(() => {
+                    this.appLoading = false
                 })
         },
         setDraft(key, value) {
@@ -235,8 +289,15 @@ export default {
             this.query = ""
             this.savedCount = 0
             this.serverErrors = {}
+            if (this.isAdmin) {
+                this.refreshApp()
+            } else if (this.activePanel === APP_PANEL) {
+                this.activePanel = null
+            }
             this.refreshSettings().then(() => {
-                if (this.activePanel === null || !this.groups.some(panel => panel.panel === this.activePanel)) {
+                const known = this.groups.some(panel => panel.panel === this.activePanel)
+                    || (this.activePanel === APP_PANEL && this.isAdmin)
+                if (this.activePanel === null || !known) {
                     this.activePanel = this.groups.length > 0 ? this.groups[0].panel : null
                 }
                 this.revealFocus()
@@ -294,9 +355,14 @@ export default {
                 this.confirmingClose = false
             })
         },
-        // Others open the modal on one setting with this.$root.$emit(OPEN_SETTINGS_EVENT, { focus: "<setting name>" })
-        open({ focus } = {}) {
+        // Others open the modal on one setting with this.$root.$emit(OPEN_SETTINGS_EVENT, { focus: "<setting name>" }),
+        // or on a panel with { panel: "<panel name>" } (APP_PANEL for the app's health)
+        open({ focus, panel } = {}) {
             this.focusKey = focus || null
+            if (panel && !focus && (panel !== APP_PANEL || this.isAdmin)) {
+                this.query = ""
+                this.activePanel = panel
+            }
             if (this.$refs.modal && this.$refs.modal.isVisible) {
                 this.revealFocus()
             } else {
