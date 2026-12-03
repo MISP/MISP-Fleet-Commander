@@ -7,6 +7,7 @@
         <div class="text-muted mb-3 ml-4" style="font-size: 0.875">{{ plugin.description }}</div>
         <pluginActionForm
             :plugin="plugin"
+            :server_ids="[server_id]"
             :submit_function="handlePluginActionSubmit"
             @update:postInProgress="postInProgress = $event"
         ></pluginActionForm>
