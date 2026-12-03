@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The Strategic View of a fleet: its data-flow map, what an event would reach, what crosses its edge, where its nodes
-sit"""
+"""The Strategic View of a fleet: its data-flow map, what an event would reach, what crosses its edge, which
+organisations its servers disagree on, where its nodes sit"""
 
 from flask import Blueprint, jsonify, request
 
@@ -58,6 +58,17 @@ def boundary(user, fleet_id):
     or an organisation they don't manage, what it lets out or in and through which filters"""
     try:
         return jsonify(topologyModel.boundary(user, fleet_id))
+    except topologyModel.TopologyError as e:
+        return refused(e)
+
+
+@BPtopology.route('/fleets/<int:fleet_id>/organisations', methods=['GET'])
+@token_required
+def organisations(user, fleet_id):
+    """The organisations the fleet's servers don't agree on (one name under several UUIDs, one UUID under several
+    names) and the flows of the map that carry them into a server where their name belongs to another UUID"""
+    try:
+        return jsonify(topologyModel.organisations(user, fleet_id))
     except topologyModel.TopologyError as e:
         return refused(e)
 

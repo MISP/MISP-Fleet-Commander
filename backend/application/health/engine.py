@@ -38,7 +38,7 @@ class Finding:
     subject: Optional[str] = None
     evidence: dict = field(default_factory=dict)
     action: Optional[dict] = None
-    # Where the Strategic View shows it: `{fleet_id, link?, node?, finding?}`
+    # Where the Strategic View shows it: `{fleet_id, link?, node?, finding?, org?}`
     map: Optional[dict] = None
 
 

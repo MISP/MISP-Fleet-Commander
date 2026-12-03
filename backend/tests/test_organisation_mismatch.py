@@ -175,6 +175,20 @@ def test_a_change_publishes_the_servers_whose_findings_changed(fleet, digests, p
     assert published == []
 
 
+def test_a_change_of_the_findings_changes_the_fleets_map(fleet, digests, published, monkeypatch):
+    import application.models.topology as topologyModel
+    alpha, beta, gamma, solo = fleet["servers"]
+    noted = []
+    monkeypatch.setattr(topologyModel, "changedSafely", lambda user_id, fleet_id=None: noted.append((user_id, fleet_id)))
+    digests.remember(alpha, orgs(U1="CIRCL"))
+    assert noted == []  # Alone, it disagrees with nobody
+    digests.remember(beta, orgs(U3="CIRCL"))
+    assert noted == [(fleet["user"].id, alpha.fleet_id)]
+    noted.clear()
+    digests.remember(beta, orgs(U3="CIRCL", U2="ACME"))
+    assert noted == []  # Another organisation, but the same findings
+
+
 def test_listings_of_the_tab_leave_a_digest(fleet, digests, published, monkeypatch):
     from application.models import mispOps, organisations
     alpha = fleet["servers"][0]
@@ -214,6 +228,7 @@ def test_rule_warns_about_another_uuid(fleet, digests, published):
     assert issue.title == "Organisation “CIRCL” has another UUID on 2 servers"
     assert issue.detail.startswith(f"beta: another UUID ({U3[:8]}…); gamma: another UUID ({U4[:8]}…). MISP matches")
     assert issue.action == {"kind": "open_tab", "target": "organisations", "uuid": U1}
+    assert issue.map == {"fleet_id": alpha.fleet_id, "org": U1}
     assert [entry["server"] for entry in issue.evidence["servers"]] == ["beta", "gamma"]
 
 

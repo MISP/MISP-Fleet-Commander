@@ -1,5 +1,5 @@
 """The Strategic View's server-side targets on the synthetic fleet (see README.md): a fleet's map in under 300 ms, a
-flow in under 200 ms; the page's other requests: the fleet's health issues and summary in under 200 ms, its server
+flow and the Organisations lens in under 200 ms; the page's other requests: the fleet's health issues and summary in under 200 ms, its server
 list in under 100 ms. Times are the median of a few runs, printed with `-s`.
 
 The map is timed as a viewer meets it: after a change, once the notice has computed the findings (the map reloads
@@ -18,6 +18,7 @@ import synthetic
 
 TOPOLOGY_MS = 300
 FLOW_MS = 200
+ORGANISATIONS_MS = 200
 HEALTH_MS = 200
 SERVER_LIST_MS = 100
 RUNS = 5
@@ -115,6 +116,56 @@ def test_topology_and_flow_targets(client, auth_headers, fleet):
     assert warm < TOPOLOGY_MS
     assert beforeNotice < TOPOLOGY_MS
     assert max(flows.values()) < FLOW_MS
+
+
+def plantOrganisations(fleet):
+    """Every server lists 40 shared organisations; "CIRCL" has another UUID on the last tenth of the servers, two of
+    which also hold the first one as a copy; "ACME" is named otherwise on three. Written as listings leave them"""
+    import json
+    from application import redisClient
+    from application.models import organisationDigests as digests
+    servers = sorted(digests.fleetServers(fleet.id), key=lambda server: server.id)
+    shared = {f'0e9a0000-0000-4000-8000-{100 + i:012d}': f'Shared org {i:02d}' for i in range(40)}
+    first, second, acme = (f'0e9a0000-0000-4000-8000-{n:012d}' for n in (1, 2, 21))
+    others = len(servers) - max(1, len(servers) // 10)
+    pipe = redisClient.pipeline()
+    for position, server in enumerate(servers):
+        names = dict(shared, **{acme: 'ACME Corp' if position < 3 else 'ACME'})
+        if position < others:
+            names[first] = 'CIRCL'
+        else:
+            names[second] = 'CIRCL'
+            if position < others + 2:
+                names[first] = 'CIRCL_4821'
+        pipe.hset(digests.digestKey(server), mapping={'sig': digests.signature(names), 'fetched_at': int(time.time()),
+                                                      'names': json.dumps(names)})
+    pipe.execute()
+    return servers
+
+
+def test_the_organisations_lens(client, auth_headers, fleet):
+    """Conflicts grouped from the fleet's organisation findings, and the flows carrying them, checked with the flow
+    engine's rules"""
+    from application import redisClient
+    from application.models import organisationDigests as digests
+    user, fleet, planned = fleet
+    headers = auth_headers(user)
+    servers = plantOrganisations(fleet)
+    try:
+        def call():
+            response = client.get(f'/fleets/{fleet.id}/organisations', headers=headers)
+            assert response.status_code == 200
+            return response.get_json()
+        first = time.perf_counter()
+        answer = call()  # The findings computed once, the graph built
+        print(f'organisations, first: {1000 * (time.perf_counter() - first):.0f} ms, {len(answer["conflicts"])} '
+              f'conflicts, {len(answer["edges"])} flows carrying one')
+        assert answer['conflicts'] and answer['edges']
+        lens, runs = median_ms(call)
+        print(f'organisations: {lens:.0f} ms {[round(t) for t in runs]}')
+        assert lens < ORGANISATIONS_MS
+    finally:
+        redisClient.delete(digests.findingsKey(fleet.id), *(digests.digestKey(server) for server in servers))
 
 
 def test_the_pages_other_requests(client, auth_headers, fleet):

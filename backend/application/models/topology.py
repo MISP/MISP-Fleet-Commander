@@ -31,6 +31,7 @@ from application.topology import findings as findingsModule
 from application.topology import flow as flowModule
 from application.topology import graph as graphModule
 from application.topology import healthView as healthViewModule
+from application.topology import organisations as organisationsModule
 from application.topology import serialize
 
 NOTICE_DELAY = 2
@@ -320,6 +321,17 @@ def boundary(user, fleet_id: int) -> dict:
     fleet = ownedFleet(user, fleet_id)
     graph, _ = graphFor(user, fleet.id)
     return boundaryModule.boundary(graph)
+
+
+# Organisations
+
+def organisations(user, fleet_id: int) -> dict:
+    """The organisations the fleet's servers don't agree on, and the flows of its map that carry them (from the
+    fleet's stored organisation findings, the ones Needs attention reads: nothing is asked from the servers)"""
+    from application.models import organisationDigests
+    fleet = ownedFleet(user, fleet_id)
+    graph, _ = graphFor(user, fleet.id)
+    return organisationsModule.organisations(graph, organisationDigests.fleetFindings(fleet.id, user.id))
 
 
 # Layout

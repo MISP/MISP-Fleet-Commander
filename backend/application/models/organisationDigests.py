@@ -201,8 +201,8 @@ def computeAndStore(fleet_id: int, servers: List, sigs: Dict[str, str]) -> dict:
 
 
 def fleetChanged(server, publish_self: bool = True) -> None:
-    """A digest of the fleet changed: compute the findings again and publish the health of the servers whose
-    findings changed. Never raises"""
+    """A digest of the fleet changed: compute the findings again, publish the health of the servers whose findings
+    changed and, when some did, note a change of the fleet's map. Never raises"""
     fleet_id = getattr(server, 'fleet_id', None)
     if fleet_id is None:
         return
@@ -215,6 +215,10 @@ def fleetChanged(server, publish_self: bool = True) -> None:
         return
     changed = {int(server_id) for server_id in set(before) | set(after)
                if before.get(server_id) != after.get(server_id)}
+    if changed:
+        # The map counts these issues, and its Organisations lens draws them: it reloads once the fleet is quiet
+        from application.models.topology import changedSafely
+        changedSafely(getattr(server, 'user_id', None), fleet_id)
     if not publish_self:
         changed.discard(server.id)
     if not changed:

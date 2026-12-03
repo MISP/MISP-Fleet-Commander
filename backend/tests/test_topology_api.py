@@ -293,6 +293,32 @@ def test_the_boundary_lists_what_crosses_the_edge(api, fleets, notices):
     assert list(answer.json['borders']) == [key(servers[101])]
 
 
+def test_the_organisations_the_servers_disagree_on(api, fleets, notices, monkeypatch, make_user):
+    import application.models.health as healthModel
+    from application import redisClient
+    from application.models import organisationDigests
+    monkeypatch.setattr(healthModel, 'publishServerHealth', lambda server: None)
+    user, fleetA, _, servers = fleets
+    path = f'/fleets/{fleetA.id}/organisations'
+    assert api(user, 'get', path).json == {'compared': [], 'not_compared': sorted([key(servers[101]), key(servers[102])]),
+                                           'conflicts': [], 'edges': {}}
+    ours, theirs = org(21, 'CIRCL'), org(22, 'CIRCL')
+    try:
+        organisationDigests.remember(servers[101], [ours])
+        organisationDigests.remember(servers[102], [theirs])
+        answer = api(user, 'get', path)
+        assert answer.status_code == 200
+        [conflict] = answer.json['conflicts']
+        assert conflict['kind'] == 'uuid' and conflict['name'] == 'CIRCL'
+        # 101 pushes to 102, where CIRCL is another organisation: the first of its events creates a copy there
+        edge = f'{key(servers[101])}>{key(servers[102])}'
+        assert answer.json['edges'] == {edge: [{'conflict': conflict['id'], 'uuid': ours['uuid'],
+                                                'state': 'would_copy'}]}
+        assert api(make_user(f'other-{uuid.uuid4().hex[:8]}@test.local'), 'get', path).status_code == 404
+    finally:
+        redisClient.delete(f'fleet-org-findings:{fleetA.id}')
+
+
 # Layout
 
 def test_the_layout_is_saved_per_fleet(api, fleets):

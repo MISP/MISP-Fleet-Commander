@@ -112,4 +112,6 @@ def organisationMismatch(state, ctx):
                               key=lambda item: ((item[1].get("name") or "").lower(), item[0])):
         finding = mismatchFinding(uuid, found, names)
         if finding is not None:
+            # The Strategic View's Organisations lens, on the conflict this organisation is in
+            finding.map = {"fleet_id": server.fleet_id, "org": uuid}
             yield finding
