@@ -178,6 +178,17 @@ class ServerState:
             return {}
         return {entry["setting"]: entry.get("value") for entry in entries if isinstance(entry, dict) and "setting" in entry}
 
+    def setting(self, name: str):
+        """One setting's value from `finalSettings` (None when not reported), found without building `final_settings`
+        unless a rule built it already: a rule reading one setting needn't map the ~2000 a MISP reports"""
+        if "final_settings" in self.__dict__:
+            return self.final_settings.get(name)
+        entries = self.server_settings.get("finalSettings")
+        for entry in entries if isinstance(entries, list) else ():
+            if isinstance(entry, dict) and entry.get("setting") == name:
+                return entry.get("value")
+        return None
+
 
 def section_error(value) -> Optional[str]:
     """Why a snapshot section holds no usable data (a fetch error or an HTTP error answer), or None"""
@@ -284,9 +295,10 @@ def blocking_issue(state: ServerState, ctx: Context) -> Optional[Issue]:
 
 def evaluate_server(server, ctx: Context, snapshot: Optional[dict] = None, status: Optional[dict] = None,
                     track_first_seen: bool = True) -> List[Issue]:
-    """Issues of one server. Its snapshot and connection test are read from Redis unless given"""
+    """Issues of one server. Its snapshot (the slim copy: rules read no more) and connection test are read from Redis
+    unless given"""
     if snapshot is None:
-        snapshot = redisModel.getServerInfo(server.uuid)
+        snapshot = redisModel.getServerInfoSlim(server.uuid)
     if status is None:
         status = redisModel.getServerStatus(server.uuid)
     issues = evaluate_state(ServerState(server, snapshot, status), ctx)
@@ -325,9 +337,25 @@ def worst_severity(issues: Iterable[Issue]) -> Optional[str]:
 def attach_first_seen(server_id: int, issues: List[Issue], now: int) -> None:
     """Record when each current issue appeared and forget the ones that cleared, so that an issue that clears and
     comes back starts a new "since"."""
-    firstSeen = redisModel.syncHealthFirstSeen(server_id, [issue.id for issue in issues], now)
-    for issue in issues:
-        issue.first_seen = firstSeen.get(issue.id, now)
+    attach_first_seen_many({server_id: issues}, now)
+
+
+def attach_first_seen_many(issues_by_server: dict, now: int) -> None:
+    """`attach_first_seen` for several servers (server ID → its issues) in two round trips to Redis"""
+    firstSeen = redisModel.syncHealthFirstSeenMany(
+        {server_id: [issue.id for issue in issues] for server_id, issues in issues_by_server.items()}, now)
+    for server_id, issues in issues_by_server.items():
+        for issue in issues:
+            issue.first_seen = firstSeen[server_id].get(issue.id, now)
+
+
+def evaluate_many(entries: Iterable, ctx: "Context") -> dict:
+    """Issues of several servers, given as `(server, snapshot, status)`: server ID → its issues, most severe first.
+    First-seen tracking for all of them in two round trips to Redis, not two per server"""
+    found = {server.id: evaluate_server(server, ctx, snapshot=snapshot, status=status, track_first_seen=False)
+             for server, snapshot, status in entries}
+    attach_first_seen_many(found, ctx.now)
+    return {server_id: sort_issues(issues) for server_id, issues in found.items()}
 
 
 _rulesLoaded = False

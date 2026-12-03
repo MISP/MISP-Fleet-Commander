@@ -24,7 +24,7 @@ from typing import Dict, Optional, Tuple
 
 from application import db, redisModel
 from application.DBModels import Fleet, FleetLayoutPosition, Server, User
-from application.health.engine import Context, evaluate_server
+from application.health.engine import Context, evaluate_many
 from application.topology import boundary as boundaryModule
 from application.topology import findings as findingsModule
 from application.topology import flow as flowModule
@@ -58,15 +58,16 @@ def ownedFleet(user, fleet_id: int) -> Fleet:
 # Building
 
 def serverInputs(servers, ctx: Context):
-    """What the map is built from, for each server: what it reads of its snapshot, its health issues and the API
-    volume of its sync organisations"""
+    """What the map is built from, for each server: what it reads of its snapshot (from the slim copy, which holds
+    everything health and the map read), its health issues and the API volume of its sync organisations"""
     uuids = [server.uuid for server in servers]
-    snapshots = redisModel.getServerInfos(uuids)
+    snapshots = redisModel.getServerInfosSlim(uuids)
     statuses = redisModel.getServerStatuses(uuids)
     syncOrgs = redisModel.getServerSyncOrgsMany(uuids)
     inputs = []
-    for server, snapshot, status, orgs in zip(servers, snapshots, statuses, syncOrgs):
-        issues = [issue.to_dict() for issue in evaluate_server(server, ctx, snapshot=snapshot, status=status)]
+    found = evaluate_many(zip(servers, snapshots, statuses), ctx)
+    for server, snapshot, orgs in zip(servers, snapshots, syncOrgs):
+        issues = [issue.to_dict() for issue in found[server.id]]
         inputs.append(graphModule.ServerInput(id=server.id, name=server.name or server.url or f'#{server.id}',
                                               url=server.url or '', fleet_id=server.fleet_id,
                                               snapshot=graphModule.mapSlice(snapshot), issues=issues, sync_orgs=orgs))

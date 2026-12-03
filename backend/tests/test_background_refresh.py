@@ -147,7 +147,8 @@ def test_due_servers(servers):
     fresh, stale, never = servers["bg-alice@test.local"][2][0], servers["bg-alice@test.local"][2][1], servers["bg-bob@test.local"][2][0]
     now = int(time.time())
     for server in (fresh, stale, never):
-        redisModel.redisClient.delete(f"server-info:{server.uuid}", f"server-status:{server.uuid}")
+        redisModel.deleteServerInfo(server.uuid)
+        redisModel.redisClient.delete(f"server-status:{server.uuid}")
     redisModel.saveServerInfo(fresh.uuid, {"timestamp": now - 60, "query_result": {}})
     redisModel.saveServerInfo(stale.uuid, {"timestamp": now - 1800, "query_result": {}})
     redisModel.saveServerStatus(fresh.uuid, {"version": "2.5.1", "timestamp": now - 60})

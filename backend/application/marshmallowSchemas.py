@@ -2,12 +2,12 @@
 
 import json
 from pprint import pprint
-from marshmallow import EXCLUDE, INCLUDE, RAISE, Schema, ValidationError, fields, post_dump, pre_load, validates_schema
+from marshmallow import EXCLUDE, INCLUDE, RAISE, Schema, ValidationError, fields, pre_load, validates_schema
 from marshmallow_sqlalchemy import ModelConversionError, SQLAlchemyAutoSchema, fields as mafields
 from sqlalchemy import event
 from sqlalchemy.orm import mapper
 
-from application import db
+from application import db, snapshotCopies
 from application.DBModels import Server, Fleet, User, UserSettings
 from application.baseModel import BaseModel
 
@@ -93,41 +93,29 @@ class ServerSchema(BaseSchema):
         unknown = INCLUDE
 
 
-# What lists of servers show (fleet table, Strategic View, Connections page). A full snapshot is several hundred KB
-# per server, mostly MISP's settings and diagnostics, which only the server page shows: it asks for them on its own
-# (`/servers/queryInfo/<id>`). Lists keep the API user, usage, sync connections, the status parts of the diagnostics
-# and the two settings they read.
-LIGHT_SNAPSHOT_SECTIONS = ('serverUser', 'serverUsage', 'connectedServers')
-LIGHT_SERVER_SETTINGS = ('version', 'proxyStatus', 'zmqStatus', 'moduleStatus', 'workers', 'backgroundJobsStatus',
-                         '_latency', '_status_code', 'error', 'message', 'name')
-LIGHT_FINAL_SETTINGS = ('MISP.uuid', 'MISP.background_jobs')
+# What lists of servers show (fleet table, Strategic View, Connections page): see `snapshotCopies.light`. The server
+# page asks for the whole snapshot on its own (`/servers/queryInfo/<id>`)
+lightServerInfo = snapshotCopies.light
 
 
-def lightServerInfo(info):
-    """A snapshot (`{timestamp, query_result}`, other keys kept) reduced to what lists show, flagged `light`"""
-    if not isinstance(info, dict) or not isinstance(info.get('query_result'), dict):
-        return info
-    result = info['query_result']
-    light = {key: result[key] for key in LIGHT_SNAPSHOT_SECTIONS if key in result}
-    settings = result.get('serverSettings')
-    if isinstance(settings, dict):
-        light['serverSettings'] = {key: settings[key] for key in LIGHT_SERVER_SETTINGS if key in settings}
-        if isinstance(settings.get('finalSettings'), list):
-            light['serverSettings']['finalSettings'] = [
-                entry for entry in settings['finalSettings']
-                if isinstance(entry, dict) and entry.get('setting') in LIGHT_FINAL_SETTINGS]
-    elif 'serverSettings' in result:
-        light['serverSettings'] = settings
-    return dict(info, query_result=light, light=True)
-
-
-class ServerListSchema(ServerSchema):
-    """A server with its snapshot reduced to what lists show (see `lightServerInfo`)"""
-
-    @post_dump
-    def lighten_server_info(self, server, **kwargs):
-        server['server_info'] = lightServerInfo(server.get('server_info'))
-        return server
+def dumpServerList(servers) -> list:
+    """Servers as lists show them: each with its snapshot reduced to what lists show (its light copy), its connection
+    test and the time it was last watched. Those come from one read of every server's, not one read each (and not
+    the whole snapshot of each)"""
+    from application import redisModel
+    servers = list(servers)
+    uuids = [server.uuid for server in servers]
+    dumped = serversListSchema.dump(servers)
+    infos = redisModel.getServerInfosLight(uuids)
+    statuses = redisModel.getServerStatuses(uuids)
+    watched = redisModel.getServerWatchedTimestamps(uuids)
+    for data, info, status, watchedAt in zip(dumped, infos, statuses, watched):
+        # Shaped as `ServerQuerySchema` dumped it
+        data['server_info'] = {key: info[key] for key in ('timestamp', 'query_result', 'light') if key in info} \
+            if isinstance(info, dict) else info
+        data['connection_status'] = status
+        data['watched_timestamp'] = watchedAt
+    return dumped
 
 
 class ServerQuerySchema(Schema):
@@ -155,7 +143,8 @@ class TaskSchema(Schema):
 serverSchema = ServerSchema()
 serversSchema = ServerSchema(many=True)
 
-serversListSchema = ServerListSchema(many=True)
+# What `dumpServerList` attaches itself
+serversListSchema = ServerSchema(many=True, exclude=('server_info', 'connection_status', 'watched_timestamp'))
 # A server named by an event or a search result: its snapshot travels on its own, if at all
 serverSchemaWithoutInfo = ServerSchema(exclude=('server_info', ))
 serversSchemaWithoutInfo = ServerSchema(exclude=('server_info', ), many=True)

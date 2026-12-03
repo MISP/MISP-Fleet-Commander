@@ -576,3 +576,15 @@ def test_full_refresh_collects_registrations(monkeypatch):
     assert [r["email"] for r in stored] == ["new1@example.org", "new2@example.org"]
     assert "192.0.2.10" not in json.dumps(stored) and "Mozilla" not in json.dumps(stored)
     redisModel.deleteServerData(srv.uuid, srv.id)
+
+
+def test_one_setting_is_read_as_the_whole_map_reads_it():
+    from application.health.engine import ServerState
+    for name in ("MISP.background_jobs", "MISP.live", "MISP.redis_password", "Plugin.Not_reported"):
+        state = ServerState(server(), SNAPSHOT, None)
+        found = state.setting(name)
+        assert "final_settings" not in state.__dict__
+        assert found == state.final_settings.get(name)
+        assert state.setting(name) == found
+    assert ServerState(server(), snapshot(finalSettings="error"), None).setting("MISP.live") is None
+    assert ServerState(server(), None, None).setting("MISP.live") is None

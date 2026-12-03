@@ -267,8 +267,8 @@ def remove(db, user, name: str = FLEET_NAME) -> int:
         if any(not (server.url or '').endswith(f'.{DOMAIN}') for server in servers):
             raise SystemExit(f'Fleet {fleet.id} "{name}" has servers outside {DOMAIN}: not removing it')
         for server in servers:
-            redisModel.redisClient.delete(f'{redisModel.KEY_SERVER_INFO}:{server.uuid}',
-                                          f'{redisModel.KEY_SERVER_STATUS}:{server.uuid}',
+            redisModel.deleteServerInfo(server.uuid)
+            redisModel.redisClient.delete(f'{redisModel.KEY_SERVER_STATUS}:{server.uuid}',
                                           f'{redisModel.KEY_SERVER_SYNC_ORGS}:{server.uuid}')
             db.session.delete(server)
             removed += 1

@@ -9,7 +9,7 @@ import time
 from typing import Dict, Iterable, List, Optional
 
 from application.DBModels import Fleet, HealthAck, Server, User, db
-from application.health import CATEGORIES, SEVERITIES, Context, evaluate_server, sort_issues
+from application.health import CATEGORIES, SEVERITIES, Context, evaluate_many, evaluate_server, sort_issues
 
 MAX_NOTE_LENGTH = 500
 # Issues a bulk acknowledgement takes at once: a baseline drifting on every server stays well below
@@ -69,12 +69,15 @@ def evaluateServers(user, servers: List[Server], ctx: Optional[Context] = None,
     ctx = ctx or Context.for_user(user)
     acks = acksByIssue(user.id, [server.id for server in servers])
     serverByID = {server.id: server for server in servers}
-    issues = []
-    for server in servers:
-        snapshot = redisModel.getServerInfo(server.uuid)
-        if snapshotTimes is not None:
+    uuids = [server.uuid for server in servers]
+    # The slim copies: what rules read, a fraction of each snapshot
+    snapshots = redisModel.getServerInfosSlim(uuids)
+    statuses = redisModel.getServerStatuses(uuids)
+    if snapshotTimes is not None:
+        for server, snapshot in zip(servers, snapshots):
             snapshotTimes[server.id] = snapshotTimestamp(snapshot)
-        issues.extend(evaluate_server(server, ctx, snapshot=snapshot))
+    found = evaluate_many(zip(servers, snapshots, statuses), ctx)
+    issues = [issue for serverIssues in found.values() for issue in serverIssues]
     return [serializeIssue(issue, serverByID[issue.server_id], acks.get(issue.id), ctx.now)
             for issue in sort_issues(issues)]
 

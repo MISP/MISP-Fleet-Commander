@@ -10,7 +10,7 @@ from marshmallow import ValidationError
 
 from application.DBModels import db, User, Server
 from application.controllers.utils import mispGetHTMLRequest, mispGetRequest, batchRequest
-from application.marshmallowSchemas import ServerSchema, serverQuerySchema, serverSchema, taskSchema, serversSchema, serversListSchema
+from application.marshmallowSchemas import ServerSchema, dumpServerList, serverQuerySchema, serverSchema, taskSchema, serversSchema
 import application.models.servers as serverModel
 import application.models.syncActivity as syncActivityModel
 import application.models.metrics as metricModel
@@ -47,7 +47,7 @@ class DictToObject:
 def index(user, fleet_id=None):
     servers = serverModel.indexForUser(user, fleet_id)
     if servers:
-        serversDict = serversListSchema.dump(servers)
+        serversDict = dumpServerList(servers)
         return jsonify(serversDict)
     else:
         return jsonify([])

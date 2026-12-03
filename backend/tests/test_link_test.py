@@ -48,7 +48,7 @@ def owned(db, make_user):
     for link in snapshot["query_result"]["connectedServers"]:
         link["Server"].pop("authkey")
     redisModel.saveServerInfo(servers["hub"].uuid, snapshot)
-    redisModel.redisClient.delete(f"server-info:{servers['fresh'].uuid}")
+    redisModel.deleteServerInfo(servers["fresh"].uuid)
     yield alice, fleet, servers
     for server in servers.values():
         redisModel.redisClient.delete(f"link-test-lock:{server.id}")

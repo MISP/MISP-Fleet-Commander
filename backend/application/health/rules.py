@@ -162,7 +162,7 @@ def outdated(state, ctx):
 
 @rule("background_jobs_disabled", "workers")
 def backgroundJobsDisabled(state, ctx):
-    if state.final_settings.get("MISP.background_jobs") is False:
+    if state.setting("MISP.background_jobs") is False:
         yield Finding("critical", "Background jobs disabled", "MISP.background_jobs is off: jobs run in the web "
                       "requests and scheduled tasks do not run.", action=openTab("diagnostic"))
 
@@ -176,7 +176,7 @@ def queueCounts(queue):
 
 def workerQueues(state):
     """The worker queues to check, or None when the snapshot has no worker data or background jobs are off"""
-    if state.final_settings.get("MISP.background_jobs") is False:
+    if state.setting("MISP.background_jobs") is False:
         return None
     workers = state.server_settings.get("workers")
     return workers if isinstance(workers, dict) else None

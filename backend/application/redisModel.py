@@ -4,10 +4,14 @@ from typing import Optional, Union
 
 import mispql
 
-from application import redisClient
+from application import redisClient, snapshotCopies
 
-# Snapshots never expire: their freshness is judged by their `timestamp`
+# Snapshots never expire: their freshness is judged by their `timestamp`. Each one has two smaller copies beside it
+# (`snapshotCopies`): what lists show, and what health and the Strategic View read
 KEY_SERVER_INFO = 'server-info'
+KEY_SERVER_INFO_LIGHT = 'server-info-light'
+KEY_SERVER_INFO_SLIM = 'server-info-slim'
+SNAPSHOT_COPIES = {KEY_SERVER_INFO_LIGHT: snapshotCopies.light, KEY_SERVER_INFO_SLIM: snapshotCopies.slim}
 KEY_SERVER_STATUS = 'server-status'
 KEY_HEALTH_FIRST_SEEN = 'health-first-seen'
 KEY_SERVER_WATCHED = 'server-watched'
@@ -33,8 +37,12 @@ KEY_SERVER_SYNC_ORGS = 'server-sync-orgs'
 
 
 def saveServerInfo(server_uuid: int, info: dict) -> bool:
-    infoText = json.dumps(info)
-    return redisClient.set(f"{KEY_SERVER_INFO}:{server_uuid}", infoText)
+    """Store a server's snapshot with its light and slim copies (see `snapshotCopies`), in one transaction"""
+    pipe = redisClient.pipeline()
+    pipe.set(f"{KEY_SERVER_INFO}:{server_uuid}", json.dumps(info))
+    for prefix, makeCopy in SNAPSHOT_COPIES.items():
+        pipe.set(f"{prefix}:{server_uuid}", json.dumps(makeCopy(info)))
+    return all(pipe.execute())
 
 def getServerInfo(server_uuid: str) -> Union[None, dict]:
     infoText = redisClient.get(f"{KEY_SERVER_INFO}:{server_uuid}")
@@ -42,6 +50,44 @@ def getServerInfo(server_uuid: str) -> Union[None, dict]:
         return None
     else:
         return json.loads(infoText)
+
+
+def deleteServerInfo(server_uuid: str) -> None:
+    """Forget a server's snapshot and its copies"""
+    redisClient.delete(*[f"{prefix}:{server_uuid}" for prefix in (KEY_SERVER_INFO, *SNAPSHOT_COPIES)])
+
+
+def serverInfoCopies(prefix: str, server_uuids: list) -> list:
+    """The light or slim copy of each server's snapshot (None without a snapshot), in one round trip. A missing copy
+    (a snapshot stored before copies existed) is made from the snapshot and stored, unless a refresh stored a newer one
+    meanwhile"""
+    if not server_uuids:
+        return []
+    texts = redisClient.mget([f"{prefix}:{server_uuid}" for server_uuid in server_uuids])
+    copies = [json.loads(text) if text is not None else None for text in texts]
+    missing = [index for index, text in enumerate(texts) if text is None]
+    if missing:
+        pipe = redisClient.pipeline(transaction=False)
+        snapshots = getServerInfos([server_uuids[index] for index in missing])
+        for index, snapshot in zip(missing, snapshots):
+            if snapshot is None:
+                continue
+            copies[index] = SNAPSHOT_COPIES[prefix](snapshot)
+            pipe.set(f"{prefix}:{server_uuids[index]}", json.dumps(copies[index]), nx=True)
+        pipe.execute()
+    return copies
+
+
+def getServerInfosLight(server_uuids: list) -> list:
+    return serverInfoCopies(KEY_SERVER_INFO_LIGHT, server_uuids)
+
+
+def getServerInfosSlim(server_uuids: list) -> list:
+    return serverInfoCopies(KEY_SERVER_INFO_SLIM, server_uuids)
+
+
+def getServerInfoSlim(server_uuid: str) -> Union[None, dict]:
+    return getServerInfosSlim([server_uuid])[0]
 
 # Fields of a connection test (`/servers/getVersion`) worth keeping
 SERVER_STATUS_FIELDS = ('version', 'error', 'message', '_latency', '_status_code', 'timestamp')
@@ -190,7 +236,7 @@ def clearTopologyNotice(fleet_id: int) -> None:
 def deleteServerData(server_uuid: str, server_id: Union[int, None] = None) -> None:
     """Forget everything cached about a server: needed now that snapshots no longer expire"""
     keys = [f"{key}:{server_uuid}" for key in (
-        KEY_SERVER_INFO, KEY_SERVER_STATUS, KEY_SERVER_WATCHED,
+        KEY_SERVER_INFO, KEY_SERVER_INFO_LIGHT, KEY_SERVER_INFO_SLIM, KEY_SERVER_STATUS, KEY_SERVER_WATCHED,
         KEY_SERVER_ORGANISATIONS, KEY_SERVER_SHARING_GROUPS, KEY_SERVER_ORG_DIGEST, KEY_SERVER_SYNC_ORGS,
     )]
     if server_id is not None:
@@ -205,20 +251,33 @@ def deleteServerData(server_uuid: str, server_id: Union[int, None] = None) -> No
 def syncHealthFirstSeen(server_id: int, issue_ids: list, now: int) -> dict:
     """Keep `health-first-seen:<server_id>` ({issue id: timestamp}) in line with the server's current issues: new
     issues are stamped with `now`, cleared ones are dropped. Returns the timestamps of the current issues"""
-    key = f"{KEY_HEALTH_FIRST_SEEN}:{server_id}"
-    known = redisClient.hgetall(key)
-    current = set(issue_ids)
-    cleared = [issue_id for issue_id in known if issue_id not in current]
-    new = {issue_id: now for issue_id in current if issue_id not in known}
-    pipeline = redisClient.pipeline()
-    if cleared:
-        pipeline.hdel(key, *cleared)
-    if new:
-        pipeline.hset(key, mapping=new)
-    pipeline.execute()
-    firstSeen = {issue_id: int(ts) for issue_id, ts in known.items() if issue_id in current}
-    firstSeen.update(new)
-    return firstSeen
+    return syncHealthFirstSeenMany({server_id: issue_ids}, now)[server_id]
+
+
+def syncHealthFirstSeenMany(issue_ids_by_server: dict, now: int) -> dict:
+    """`syncHealthFirstSeen` for several servers in two round trips: server ID → its current issues' timestamps"""
+    serverIds = list(issue_ids_by_server)
+    if not serverIds:
+        return {}
+    reads = redisClient.pipeline(transaction=False)
+    for server_id in serverIds:
+        reads.hgetall(f"{KEY_HEALTH_FIRST_SEEN}:{server_id}")
+    writes = redisClient.pipeline()
+    found = {}
+    for server_id, known in zip(serverIds, reads.execute()):
+        key = f"{KEY_HEALTH_FIRST_SEEN}:{server_id}"
+        current = set(issue_ids_by_server[server_id])
+        cleared = [issue_id for issue_id in known if issue_id not in current]
+        new = {issue_id: now for issue_id in current if issue_id not in known}
+        if cleared:
+            writes.hdel(key, *cleared)
+        if new:
+            writes.hset(key, mapping=new)
+        firstSeen = {issue_id: int(ts) for issue_id, ts in known.items() if issue_id in current}
+        firstSeen.update(new)
+        found[server_id] = firstSeen
+    writes.execute()
+    return found
 
 
 def getServerWatchedTimestamp(server_uuid: str) -> Union[int, None]:
@@ -226,6 +285,12 @@ def getServerWatchedTimestamp(server_uuid: str) -> Union[int, None]:
     if lastMonitoredTS is not None:
         return int(lastMonitoredTS)
     return None
+
+def getServerWatchedTimestamps(server_uuids: list) -> list:
+    if not server_uuids:
+        return []
+    return [int(value) if value is not None else None
+            for value in redisClient.mget([f"{KEY_SERVER_WATCHED}:{server_uuid}" for server_uuid in server_uuids])]
 
 def setServerWatchedTimestamp(server_uuid: str) -> bool:
     now = int(time.time())
