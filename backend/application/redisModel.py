@@ -144,10 +144,13 @@ def getServerSyncOrgsMany(server_uuids: list) -> list:
 
 
 # Strategic View (models/topology.py): a counter per owner, bumped by every change of their servers' data; the
-# findings computed for a fleet at some value of it; what the owner's maps were last built from, at some value of it;
-# the time of a fleet's last change and whether its notice is scheduled
+# findings computed for a fleet at some value of it; a fleet's map as last served, at some value of it; what the
+# owner's maps were last built from, at some value of it; the time of a fleet's last change and whether its notice is
+# scheduled
 KEY_TOPOLOGY_VERSION = 'topology-version'
 KEY_TOPOLOGY_FINDINGS = 'topology-findings'
+KEY_TOPOLOGY_MAP = 'topology-map'
+KEY_TOPOLOGY_COMPUTING = 'topology-computing'
 KEY_TOPOLOGY_INPUTS = 'topology-inputs'
 KEY_TOPOLOGY_CHANGED = 'topology-changed'
 KEY_TOPOLOGY_NOTICE = 'topology-notice'
@@ -174,6 +177,50 @@ def getTopologyFindings(fleet_id: int, version: int) -> Optional[dict]:
     text = redisClient.get(f"{KEY_TOPOLOGY_FINDINGS}:{fleet_id}")
     entry = json.loads(text) if text is not None else None
     return entry['findings'] if isinstance(entry, dict) and entry.get('version') == version else None
+
+
+def saveTopologyMap(fleet_id: int, version: int, topology: dict) -> None:
+    """The fleet's map as last served, with the counter value it was built at"""
+    key = f"{KEY_TOPOLOGY_MAP}:{fleet_id}"
+    pipe = redisClient.pipeline()
+    pipe.hset(key, mapping={'version': version, 'map': json.dumps(topology)})
+    pipe.expire(key, TOPOLOGY_FINDINGS_TTL)
+    pipe.execute()
+
+
+def topologyMapVersion(fleet_id: int) -> Optional[int]:
+    value = redisClient.hget(f"{KEY_TOPOLOGY_MAP}:{fleet_id}", 'version')
+    return int(value) if value is not None else None
+
+
+def getTopologyMap(fleet_id: int) -> Optional[tuple]:
+    """`(version, map)` of the map kept for the fleet, or None"""
+    version, text = redisClient.hmget(f"{KEY_TOPOLOGY_MAP}:{fleet_id}", ['version', 'map'])
+    if version is None or text is None:
+        return None
+    return int(version), json.loads(text)
+
+
+def markTopologyComputing(user_id: int) -> None:
+    """A notice is computing the findings of this user's fleets (its own notice key is cleared first, so that a change
+    meanwhile schedules the next one)"""
+    redisClient.set(f"{KEY_TOPOLOGY_COMPUTING}:{user_id}", '1', ex=TOPOLOGY_NOTICE_TTL)
+
+
+def clearTopologyComputing(user_id: int) -> None:
+    redisClient.delete(f"{KEY_TOPOLOGY_COMPUTING}:{user_id}")
+
+
+def topologyComputing(user_id: int) -> bool:
+    return redisClient.exists(f"{KEY_TOPOLOGY_COMPUTING}:{user_id}") > 0
+
+
+def topologyNoticePending(fleet_ids: list) -> bool:
+    """Whether a change notice is scheduled for one of these fleets"""
+    if not fleet_ids:
+        return False
+    return any(value is not None for value in redisClient.mget([f"{KEY_TOPOLOGY_NOTICE}:{fleetId}"
+                                                                 for fleetId in fleet_ids]))
 
 
 def saveTopologyInputs(user_id: int, version: int, inputs: dict, ttl: int) -> None:

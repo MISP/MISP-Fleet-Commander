@@ -3,7 +3,8 @@
 The Strategic View has targets on a fleet of about a hundred servers: its map in under 300 ms on the server and
 interactive in under a second in the browser once its data arrived (5 s when it lays the map out for the first time),
 a flow in under 200 ms, nothing moving once the map settled, and no browser task of 50 ms or more while panning and
-zooming. These checks build such a fleet and measure it.
+zooming; the page's other requests, the fleet's health issues and summary in under 200 ms and its server list in under
+100 ms. These checks build such a fleet and measure it.
 
 They are **not** part of the normal test suite.
 
@@ -29,8 +30,9 @@ MFC_PERF=1 MFC_PERF_TEMPLATE=/path/to/snapshot.json python -m pytest tests/perf 
 ```
 
 It builds the fleet in the test database (fakeredis) and times the map after a change (once the change notice computed
-the findings, the graph built again, as a web process meets it), the map with its graph kept, flows from a hub and from
-a server at the edge, and the boundary. It fails when a target is missed.
+the findings, the graph built again, as a web process meets it), the map with its graph kept, the map before the notice
+ran (the last map, pending), flows from a hub and from a server at the edge, the boundary, the fleet's health issues,
+the health summary and the server list. It fails when a target is missed.
 
 ## In the browser
 

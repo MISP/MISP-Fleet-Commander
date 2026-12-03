@@ -1,10 +1,11 @@
 """The Strategic View's server-side targets on the synthetic fleet (see README.md): a fleet's map in under 300 ms, a
-flow in under 200 ms. Times are the median of a few runs, printed with `-s`.
+flow in under 200 ms; the page's other requests: the fleet's health issues and summary in under 200 ms, its server
+list in under 100 ms. Times are the median of a few runs, printed with `-s`.
 
 The map is timed as a viewer meets it: after a change, once the notice has computed the findings (the map reloads
 when told, `TOPOLOGY_CHANGED`), with the graph built again (the notice runs in a worker, whose graph the web process
-does not share); and again with the graph kept. A map opened before the notice computes the findings itself: that
-time is printed, not held to the target."""
+does not share); and again with the graph kept; and before the notice ran (the map as last served, pending). A map
+opened when no notice is on its way computes the findings itself: that time is printed, not held to a target."""
 
 import os
 import statistics
@@ -17,6 +18,8 @@ import synthetic
 
 TOPOLOGY_MS = 300
 FLOW_MS = 200
+HEALTH_MS = 200
+SERVER_LIST_MS = 100
 RUNS = 5
 
 
@@ -50,6 +53,7 @@ def median_ms(fn, runs=RUNS, before=None):
 
 def test_topology_and_flow_targets(client, auth_headers, fleet):
     import application.models.topology as topologyModel
+    from application import redisModel
     user, fleet, planned = fleet
     headers = auth_headers(user)
     path = f'/fleets/{fleet.id}/topology'
@@ -74,8 +78,19 @@ def test_topology_and_flow_targets(client, auth_headers, fleet):
     print(f'topology after a change (findings ready, graph rebuilt): {afterNotice:.0f} ms {[round(t) for t in runs]}')
     warm, runs = median_ms(get)
     print(f'topology, graph kept: {warm:.0f} ms {[round(t) for t in runs]}')
-    beforeNotice, runs = median_ms(get, runs=3, before=lambda: topologyModel.changed(user.id, fleet.id))
-    print(f'topology before the notice (findings computed by the map): {beforeNotice:.0f} ms '
+
+    def changedNoticeOnItsWay():
+        topologyModel.changed(user.id, fleet.id)
+        assert redisModel.topologyNoticePending([fleet.id])
+    beforeNotice, runs = median_ms(get, before=changedNoticeOnItsWay)
+    assert get().get('pending') is True
+    print(f'topology before the notice (the last map, pending): {beforeNotice:.0f} ms {[round(t) for t in runs]}')
+
+    def changedNoNotice():
+        topologyModel.changed(user.id, fleet.id)
+        redisModel.clearTopologyNotice(fleet.id)
+    computed, runs = median_ms(get, runs=3, before=changedNoNotice)
+    print(f'topology after a change no notice will follow (findings computed by the map): {computed:.0f} ms '
           f'{[round(t) for t in runs]}')
 
     hub = next(node for node in managed if node['label'].endswith('-hub'))
@@ -98,4 +113,23 @@ def test_topology_and_flow_targets(client, auth_headers, fleet):
 
     assert afterNotice < TOPOLOGY_MS
     assert warm < TOPOLOGY_MS
+    assert beforeNotice < TOPOLOGY_MS
     assert max(flows.values()) < FLOW_MS
+
+
+def test_the_pages_other_requests(client, auth_headers, fleet):
+    """What the Strategic View asks besides its map: the issues of the fleet (Needs attention), the summary of every
+    server's health (the sidebar), the fleet's servers"""
+    user, fleet, planned = fleet
+    headers = auth_headers(user)
+    times = {}
+    for label, path, target in (('health issues of the fleet', f'/health/issues?fleet_id={fleet.id}', HEALTH_MS),
+                                ('health summary', '/health/summary', HEALTH_MS),
+                                ('server list', f'/servers/index/{fleet.id}', SERVER_LIST_MS)):
+        def call():
+            response = client.get(path, headers=headers)
+            assert response.status_code == 200
+        call()  # The first read makes the snapshots' copies when missing
+        times[label], runs = median_ms(call)
+        print(f'{label}: {times[label]:.0f} ms {[round(t) for t in runs]}')
+        assert times[label] < target, label

@@ -1,5 +1,6 @@
 """The Strategic View's endpoints: topology, flow, layout; and how changes reach the viewer"""
 
+import time
 import uuid
 
 import pytest
@@ -100,25 +101,110 @@ def test_only_the_owner_sees_a_topology(api, fleets, make_user):
 
 def test_findings_are_kept_until_a_server_changes(api, fleets, monkeypatch, notices):
     import application.models.servers as serverModel
+    import application.models.topology as topologyModel
     import application.topology.findings as findingsModule
-    user, fleetA, _, servers = fleets
+    user, fleetA, fleetB, servers = fleets
     calls = []
     real = findingsModule.findings
-    monkeypatch.setattr(findingsModule, 'findings', lambda graph: calls.append(1) or real(graph))
+    monkeypatch.setattr(findingsModule, 'findings', lambda graph: calls.append(graph.selectedFleetId) or real(graph))
     api(user, 'get', f'/fleets/{fleetA.id}/topology')
     api(user, 'get', f'/fleets/{fleetA.id}/topology')
-    assert len(calls) == 1
-    # The link 102 → 103 breaks: the map learns it at once, and the owner is told
+    assert calls == [fleetA.id]
+    # The link 102 → 103 breaks: the owner is told once the fleet settles
     from application import redisModel
-    redisModel.clearTopologyNotice(fleetA.id)  # Adding the servers scheduled one already
+    for fleet in (fleetA, fleetB):
+        redisModel.clearTopologyNotice(fleet.id)  # Adding the servers scheduled them already
+    breakLink(serverModel, servers)
+    assert notices == [(fleetA.id, 2)]
+    # Meanwhile the map is the last one, said to be pending: computing the findings is the notice's work
+    waiting = api(user, 'get', f'/fleets/{fleetA.id}/topology').json
+    assert waiting['pending'] is True and waiting['findings'] == {'cutoffs': [], 'sg_gaps': []}
+    assert calls == [fleetA.id]
+    # The notice computes them (every fleet's); the map it reloads shows the cut-off
+    topologyModel.notice(fleetA.id, Told(), now=time.time() + 60)
+    assert sorted(calls) == sorted([fleetA.id, fleetA.id, fleetB.id])
+    data = api(user, 'get', f'/fleets/{fleetA.id}/topology').json
+    assert 'pending' not in data
+    [cutoff] = data['findings']['cutoffs']
+    assert [target['node'] for target in cutoff['targets']] == [key(servers[103])]
+    assert len(calls) == 3
+
+
+class Told:
+    def __init__(self):
+        self.fleets = []
+
+    def topology_changed(self, fleet):
+        self.fleets.append(fleet.id)
+
+
+def breakLink(serverModel, servers):
     broken = link(103, url(103), push=True, localOrg=org(102), remoteOrg=org(103), remoteUuid=instance(103),
                   test='unreachable')
     serverModel.savePartialInfos(servers[102], {'connectedServers': [broken]})
+
+
+def test_without_a_notice_on_its_way_the_map_is_computed(api, fleets, notices):
+    import application.models.servers as serverModel
+    from application import redisModel
+    user, fleetA, fleetB, servers = fleets
+    api(user, 'get', f'/fleets/{fleetA.id}/topology')
+    breakLink(serverModel, servers)
+    # Nothing would bring a kept map up to date (no worker took the notices, and they were forgotten)
+    for fleet in (fleetA, fleetB):
+        redisModel.clearTopologyNotice(fleet.id)
     data = api(user, 'get', f'/fleets/{fleetA.id}/topology').json
-    assert len(calls) == 2
-    [cutoff] = data['findings']['cutoffs']
-    assert [target['node'] for target in cutoff['targets']] == [key(servers[103])]
-    assert notices == [(fleetA.id, 2)]
+    assert 'pending' not in data and len(data['findings']['cutoffs']) == 1
+
+
+def test_a_notice_of_another_fleet_counts_and_no_kept_map_is_computed(api, fleets, notices):
+    import application.models.topology as topologyModel
+    from application import redisModel
+    user, fleetA, fleetB, _ = fleets
+    for fleet in (fleetA, fleetB):
+        redisModel.clearTopologyNotice(fleet.id)
+    api(user, 'get', f'/fleets/{fleetA.id}/topology')
+    topologyModel.changed(user.id, fleetB.id)
+    # Fleet B's notice computes the findings of every fleet of the owner
+    assert api(user, 'get', f'/fleets/{fleetA.id}/topology').json['pending'] is True
+    # No map was kept for fleet B: it is computed
+    assert 'pending' not in api(user, 'get', f'/fleets/{fleetB.id}/topology').json
+
+
+def test_a_map_opened_while_the_notice_computes_is_the_last_one(app, fleets, notices, monkeypatch):
+    """The notice clears its key before computing (a change meanwhile schedules the next one): the map opened during
+    the computation is the last one, not the same findings computed a second time"""
+    import application.models.topology as topologyModel
+    from application import redisModel
+    user, fleetA, fleetB, _ = fleets
+    topologyModel.topology(user, fleetA.id)
+    topologyModel.changed(user.id, fleetA.id)
+    seen = []
+    compute = topologyModel.refreshFleets
+
+    def openingMeanwhile(owner):
+        # Only the computation is under way: no notice is scheduled (the fixture's own changes left some)
+        for fleet in (fleetA, fleetB):
+            redisModel.clearTopologyNotice(fleet.id)
+        seen.append(topologyModel.topology(user, fleetA.id).get('pending'))
+        return compute(owner)
+    monkeypatch.setattr(topologyModel, 'refreshFleets', openingMeanwhile)
+    topologyModel.notice(fleetA.id, Told(), now=time.time() + 60)
+    assert seen == [True]
+    assert not redisModel.topologyComputing(user.id)
+    assert 'pending' not in topologyModel.topology(user, fleetA.id)
+
+
+def test_the_notice_keeps_the_map_of_every_fleet(app, fleets, notices):
+    import application.models.topology as topologyModel
+    from application import redisModel
+    user, fleetA, fleetB, _ = fleets
+    topologyModel.changed(user.id, fleetA.id)
+    topologyModel.notice(fleetA.id, Told(), now=time.time() + 60)
+    version = redisModel.getTopologyVersion(user.id)
+    for fleet in (fleetA, fleetB):
+        kept = redisModel.getTopologyMap(fleet.id)
+        assert kept[0] == version and kept[1]['fleet_id'] == fleet.id and 'pending' not in kept[1]
 
 
 def test_a_process_without_the_graph_builds_it_from_what_it_was_built_from(api, db, fleets, monkeypatch):

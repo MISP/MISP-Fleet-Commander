@@ -11,7 +11,8 @@ what the graph was built from (in Redis) are kept for the counter value they wer
 small: the part of each snapshot the map reads, and the server's health issues. A process without the graph builds it
 from that, without reading and evaluating every snapshot again (most of a snapshot is diagnostics). Changes are also noted per fleet: a worker tells the owner
 once the fleet has been quiet for `NOTICE_DELAY` seconds (`TOPOLOGY_CHANGED`), after computing the findings of every
-fleet of the owner (a link of one fleet can cut off servers on the map of another).
+fleet of the owner (a link of one fleet can cut off servers on the map of another). A map opened while a notice is on
+its way is the map as last served, flagged pending (see `lastMap`): the view reloads when told.
 
 Whenever a fleet's findings are computed, what they mean for its servers' health issues is stored too (its health
 view, see `topology/healthView.py`): Needs attention reads that, and never builds a graph (the graph is built from the
@@ -166,9 +167,39 @@ def findingsFor(fleet_id: int, graph: graphModule.Graph, version: int) -> Tuple[
 
 def topology(user, fleet_id: int) -> dict:
     fleet = ownedFleet(user, fleet_id)
+    waiting = lastMap(user, fleet.id)
+    if waiting is not None:
+        return waiting
     graph, version = graphFor(user, fleet.id)
     found, _ = findingsFor(fleet.id, graph, version)
-    return serialize.topologyDict(graph, found, int(time.time()))
+    built = serialize.topologyDict(graph, found, int(time.time()))
+    keepMap(fleet.id, version, built)
+    return built
+
+
+def keepMap(fleet_id: int, version: int, built: dict) -> None:
+    """Keep the fleet's map as served at this counter value (see `lastMap`), unless kept at it already"""
+    if redisModel.topologyMapVersion(fleet_id) != version:
+        redisModel.saveTopologyMap(fleet_id, version, built)
+
+
+def lastMap(user, fleet_id: int) -> Optional[dict]:
+    """The fleet's map as last served, flagged `pending`, while a change notice is on its way: the findings at the
+    current counter value are not computed yet, and computing them is the notice's work (about a second on a hundred
+    servers), which tells the view to reload. One moment's map, nodes and findings alike. None when the findings are
+    ready (the map is quick to build), when no notice is pending (nothing would bring the map up to date: a notice
+    scheduled more than `TOPOLOGY_NOTICE_TTL` ago is forgotten), or when no earlier map is kept"""
+    version = redisModel.getTopologyVersion(user.id)
+    if redisModel.getTopologyFindings(fleet_id, version) is not None:
+        return None
+    # The notice of any fleet of the owner computes the findings of all of them: scheduled, or computing them now
+    fleetIds = [fleetId for (fleetId,) in db.session.query(Fleet.id).filter_by(user_id=user.id)]
+    if not (redisModel.topologyComputing(user.id) or redisModel.topologyNoticePending(fleetIds)):
+        return None
+    kept = redisModel.getTopologyMap(fleet_id)
+    if kept is None or kept[0] >= version:
+        return None
+    return dict(kept[1], pending=True)
 
 
 # Health (Needs attention)
@@ -201,9 +232,13 @@ def refreshFleets(user) -> list:
             shared.append(prepare(user, version))
         return shared[0]
     changedFleets = []
+    now = int(time.time())
     for fleet in Fleet.query.filter_by(user_id=user.id).order_by(Fleet.id).all():
         graph, version = graphFor(user, fleet.id, prepared)
-        if findingsFor(fleet.id, graph, version)[1]:
+        found, changedView = findingsFor(fleet.id, graph, version)
+        # The map a view opened before the next notice is shown meanwhile
+        keepMap(fleet.id, version, serialize.topologyDict(graph, found, now))
+        if changedView:
             changedFleets.append(fleet)
     return changedFleets
 
@@ -379,10 +414,14 @@ def notice(fleet_id: int, emitter, now: Optional[float] = None) -> bool:
     owner = db.session.get(User, fleet.user_id)
     others = []
     if owner is not None:
+        # A map opened meanwhile is the last one, pending, rather than the same findings computed twice at once
+        redisModel.markTopologyComputing(owner.id)
         try:
             others = [changed for changed in refreshFleets(owner) if changed.id != fleet.id]
         except Exception as e:
             print(f'Could not prepare the Strategic View of fleet {fleet_id}: {e}')
+        finally:
+            redisModel.clearTopologyComputing(owner.id)
     emitter.topology_changed(fleet)
     # A map of another fleet whose findings changed with it reloads them
     for other in others:
