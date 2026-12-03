@@ -151,3 +151,32 @@ export function findingMeta(index, finding, agoText) {
     const holders = (finding.holders || []).map((holder) => nodeLabel(index, holder.node))
     return "Sharing group gap" + (holders.length ? ` · ${holders.join(", ")}` : "")
 }
+
+function escapeRegExp(text) {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
+// A title cut around the server names it holds: [{ text, name }], so that a name can be kept on one line ("energy-012"
+// is not broken at its hyphen). Longer names are tried first, so that "misp-1" does not cut "misp-10" in two
+export function nameParts(title, names) {
+    const text = String(title || "")
+    const held = [...new Set((names || []).filter((name) => name && text.includes(name)))]
+        .sort((a, b) => b.length - a.length)
+    if (!held.length) {
+        return [{ text, name: false }]
+    }
+    const pattern = new RegExp(held.map(escapeRegExp).join("|"), "g")
+    const parts = []
+    let last = 0
+    for (const match of text.matchAll(pattern)) {
+        if (match.index > last) {
+            parts.push({ text: text.slice(last, match.index), name: false })
+        }
+        parts.push({ text: match[0], name: true })
+        last = match.index + match[0].length
+    }
+    if (last < text.length) {
+        parts.push({ text: text.slice(last), name: false })
+    }
+    return parts
+}

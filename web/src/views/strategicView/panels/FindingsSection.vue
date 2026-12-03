@@ -26,7 +26,11 @@
                         <i :class="['fas', finding.kind === 'cutoff' ? 'fa-unlink' : 'fa-user-slash']" aria-hidden="true"></i>
                     </span>
                     <span class="finding-body">
-                        <b>{{ finding.title }}</b>
+                        <b><span
+                            v-for="(part, partIndex) in titleParts(finding)"
+                            :key="partIndex"
+                            :class="{ name: part.name }"
+                        >{{ part.text }}</span></b>
                         <small>{{ meta(finding) }}</small>
                     </span>
                     <span class="on-map"><i class="fas fa-eye" aria-hidden="true"></i> On map</span>
@@ -61,7 +65,7 @@
 <script>
 import { allFindings, indexTopology } from "../map/mapModel"
 import { DISTRIBUTION_LABEL, findingQueries } from "../map/flowModel"
-import { findingMeta, nodeLabel } from "./panelHelpers"
+import { findingMeta, nameParts, nodeLabel } from "./panelHelpers"
 import { agoLabel } from "@/helpers/linkHealth"
 
 const TRACE_LIMIT = 3
@@ -100,6 +104,9 @@ export default {
         shownTraces() {
             return this.allTraces ? this.traces : this.traces.slice(0, TRACE_LIMIT)
         },
+        nodeNames() {
+            return (this.topology.nodes || []).map((node) => node.label)
+        },
     },
     watch: {
         activeId() {
@@ -112,6 +119,10 @@ export default {
         },
         label(key) {
             return nodeLabel(this.index, key)
+        },
+        // Server names stay whole when the title wraps
+        titleParts(finding) {
+            return nameParts(finding.title, this.nodeNames)
         },
         traceTitle(finding, entry) {
             const query = entry.query
@@ -147,6 +158,8 @@ export default {
 .f-sg { background: #fff3d6; color: #8a5a00; }
 .finding-body { flex: 1; min-width: 0; }
 .finding-body b { display: block; font-size: 0.8125rem; font-weight: 500; line-height: 1.35; color: #212529; }
+/* A server name moves to the next line whole; it breaks inside only when longer than the line */
+.finding-body b .name { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
 .finding-body small { display: block; font-size: 0.6875rem; color: #6c757d; margin-top: 2px; }
 .go { color: #ced4da; font-size: .625rem; transition: transform 150ms, color 150ms; }
 .finding:hover .go { color: #1d71b8; transform: translateX(2px); }

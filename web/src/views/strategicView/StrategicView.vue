@@ -123,7 +123,11 @@
                 <div class="sv-column-sub">
                     <span v-if="latestSnapshot">Stored data, latest refresh <span :title="latestSnapshotTitle">{{ latestSnapshotAgo }}</span></span>
                     <span v-else-if="topology">No server data stored yet</span>
-                    <span v-if="reloading" class="sv-reloading"><i class="fas fa-circle-notch fa-spin" aria-hidden="true"></i> updating</span>
+                    <span
+                        v-if="reloading || mapPending"
+                        class="sv-reloading"
+                        :title="mapPending ? 'Recent changes are being worked in: the map updates in a moment' : ''"
+                    ><i class="fas fa-circle-notch fa-spin" aria-hidden="true"></i> updating</span>
                 </div>
             </header>
             <transition :name="columnTransition" mode="out-in">
@@ -322,6 +326,8 @@ const SAVE_DELAY = 600
 // The floating bar over the top of the canvas, and a margin elsewhere: fitting and revealing keep clear of them
 const MAP_INSETS = { top: 64, right: 52, bottom: 12, left: 12 }
 const FLOW_DELAY = 200
+// A map served while a change is being worked in (`pending`) is asked for again after this, if no change notice came
+const PENDING_RELOAD_DELAY = 3000
 const LENS_KEY = "mfc.strategicView.lens"
 const FLOW_KEY = "mfc.strategicView.flow."
 const LENSES = [
@@ -432,6 +438,7 @@ export default {
         this.pendingPositions = {}
         this.saveTimer = null
         this.reloadQueued = false
+        this.pendingTimer = null
         this.ticker = null
         this.loadedFleet = null
         this.flowTimer = null
@@ -570,6 +577,10 @@ export default {
         topologyStamp() {
             return this.selectedFleet ? this.topologyChangedAt(this.selectedFleet.id) : 0
         },
+        // The map as it was before a change still being worked in: it updates in place shortly
+        mapPending() {
+            return Boolean(this.topology && this.topology.pending)
+        },
         searchResults() {
             return this.topology ? searchNodes(this.topology, this.searchQuery) : []
         },
@@ -615,12 +626,14 @@ export default {
             this.resetTrace()
             this.resetBoundary()
             this.flushPositions()
+            clearTimeout(this.pendingTimer)
             try {
                 const [topology, layout] = await Promise.all([topologyApi.topology(fleet.id), topologyApi.layout(fleet.id)])
                 if (this.loadedFleet !== fleet.id) {
                     return
                 }
                 this.topology = Object.freeze(topology)
+                this.followPending()
                 this.savedPositions = Object.freeze((layout && layout.positions) || {})
                 this.layoutLoaded = true
                 this.mapKey += 1
@@ -652,6 +665,7 @@ export default {
                 const topology = await topologyApi.topology(fleetID)
                 if (this.selectedFleet && this.selectedFleet.id === fleetID) {
                     this.topology = Object.freeze(topology)
+                    this.followPending()
                     this.dropMissingSelection()
                     this.refreshFlow()
                     if (this.lens === "boundary") {
@@ -659,13 +673,26 @@ export default {
                     }
                 }
             } catch (error) {
-                // The next change notice or a page reload brings it back
+                // The next change notice or a page reload brings it back; a pending map is asked for again
+                this.followPending()
             } finally {
                 this.reloading = false
             }
             if (this.reloadQueued) {
                 this.reloadQueued = false
                 this.reload()
+            }
+        },
+        // A map served while a change is still being worked in: the change notice reloads it, or this does if the notice
+        // is slow to come (the server stops serving a pending map once its notice is overdue)
+        followPending() {
+            clearTimeout(this.pendingTimer)
+            this.pendingTimer = null
+            if (this.mapPending) {
+                this.pendingTimer = setTimeout(() => {
+                    this.pendingTimer = null
+                    this.reload()
+                }, PENDING_RELOAD_DELAY)
             }
         },
         dropMissingSelection() {
@@ -1401,6 +1428,7 @@ export default {
         clearInterval(this.ticker)
         clearTimeout(this.linkTest.timer)
         clearTimeout(this.flowTimer)
+        clearTimeout(this.pendingTimer)
         this.flushPositions()
     },
 }
