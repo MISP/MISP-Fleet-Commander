@@ -13,6 +13,8 @@ U1 = "11111111-0000-4000-8000-000000000001"
 U2 = "11111111-0000-4000-8000-000000000002"
 U3 = "11111111-0000-4000-8000-000000000003"
 U4 = "11111111-0000-4000-8000-000000000004"
+U5 = "11111111-0000-4000-8000-000000000005"
+U6 = "11111111-0000-4000-8000-000000000006"
 
 
 @pytest.fixture(autouse=True)
@@ -237,6 +239,31 @@ def test_rule_only_informs_about_another_name(fleet, digests, published):
     [issue] = issuesOf(alpha)
     assert issue.severity == "info" and issue.title == "Organisation “ACME” has another name on beta"
     assert issue.detail == "beta: named “ACME Corp”. Sync matches organisations by UUID and keeps each server's name."
+
+
+def test_rule_leaves_out_the_organisation_misp_creates_on_install(fleet, digests, published):
+    alpha, beta, gamma, solo = fleet["servers"]
+    digests.remember(alpha, orgs(U1="ADMIN", U2="CIRCL"))
+    digests.remember(beta, orgs(U3="ADMIN", U4="CIRCL", U5="ORGNAME"))
+    digests.remember(gamma, orgs(U6="OrgName"))
+    assert [issue.subject for issue in issuesOf(alpha)] == [U2]
+    assert [issue.subject for issue in issuesOf(beta)] == [U4]
+    assert issuesOf(gamma) == []
+
+
+def test_rule_leaves_out_copies_sync_makes_of_the_install_organisation(fleet, digests, published):
+    alpha, beta, gamma, solo = fleet["servers"]
+    digests.remember(alpha, orgs(U1="ADMIN"))
+    digests.remember(beta, orgs(U3="ADMIN", U1="ADMIN_4821"))
+    assert issuesOf(alpha) == [] and issuesOf(beta) == []
+
+
+def test_rule_still_informs_about_another_name_of_the_install_organisation(fleet, digests, published):
+    alpha, beta, gamma, solo = fleet["servers"]
+    digests.remember(alpha, orgs(U1="ADMIN"))
+    digests.remember(beta, orgs(U1="CIRCL"))
+    [issue] = issuesOf(alpha)
+    assert issue.severity == "info" and issue.title == "Organisation “ADMIN” has another name on beta"
 
 
 def test_rule_needs_the_servers_own_listing(fleet, digests, published):
