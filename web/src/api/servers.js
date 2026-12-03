@@ -11,6 +11,7 @@ const urls = {
     add: `/servers/add`,
     edit: `/servers/edit`,
     delete: `/servers/delete`,
+    pin: `/servers/pin`,
     restQuery: `/servers/restQuery`,
     getUsers: `/servers/getUsers`,
     getInstancePicture: `/servers/getInstancePicture`,
@@ -105,6 +106,13 @@ export default {
             .catch(error => {
                 common.handleError(error, errorCb)
             })
+    },
+
+    // Pins a server to the top of its fleet's table, or unpins it. Fails with a message to show
+    pin(server_id, pinned) {
+        return common.getClient().post(`${urls.pin}/${server_id}`, { pinned })
+            .then((response) => response.data)
+            .catch((error) => new Promise((resolve, reject) => common.handleError(error, reject)))
     },
 
     batchRestQuery(server_ids, payload) {

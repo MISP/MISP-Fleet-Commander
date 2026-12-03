@@ -226,6 +226,20 @@ const actions = {
             )
         })
     },
+    // Shown at once; put back if the backend refuses it
+    setPinned({ commit, state }, { server_id, pinned }) {
+        const server = state.servers[server_id]
+        const previous = server ? server.pinned === true : false
+        commit("setPinned", { server_id, pinned })
+        return api.pin(server_id, pinned)
+            .then((saved) => {
+                commit("setPinned", { server_id, pinned: saved.pinned })
+            })
+            .catch((error) => {
+                commit("setPinned", { server_id, pinned: previous })
+                throw error
+            })
+    },
     delete({ dispatch }, payload) {
         return new Promise((resolve, reject) => {
             api.delete(
@@ -274,6 +288,11 @@ const mutations = {
             }
             Vue.set(state.servers, server.id, server)
         })
+    },
+    setPinned(state, { server_id, pinned }) {
+        if (state.servers[server_id] !== undefined) {
+            Vue.set(state.servers[server_id], "pinned", pinned)
+        }
     },
     setConnectionState(state, payload) {
         const connectionState = payload.connectionState

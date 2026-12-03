@@ -79,6 +79,7 @@ def test_admin_routes_work_for_admins(world, call):
     ("get", "/servers/get/{aServer}", None),
     ("get", "/fleets/get/{aFleet}", None),
     ("get", "/servers/index/{aFleet}", None),
+    ("post", "/servers/pin/{aServer}", {"pinned": True}),
     ("get", "/user-settings/view/{aSetting}", None),
     ("post", "/user-settings/edit", {"id": "{aSetting}", "value": ["x"]}),
     ("post", "/user-settings/delete/{aSetting}", None),

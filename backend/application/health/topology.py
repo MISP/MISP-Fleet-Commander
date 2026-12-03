@@ -71,7 +71,7 @@ def stopsText(reasons) -> str:
     return f"{shown}."
 
 
-@rule("sg_gap", "sharing_groups")
+@rule("sg_gap", "sharing_groups", recheck="map")
 def sharingGroupGap(state, ctx):
     """One issue per server a sharing group of this server lists (by one of its links) that an event created in the
     group here doesn't reach, even with every link working"""

@@ -16,10 +16,33 @@
                 <span class="sr-only">{{ panel.pending }} unsaved</span>
             </span>
         </button>
+        <template v-if="app">
+            <span class="nav-separator" role="separator" aria-hidden="true"></span>
+            <button
+                type="button"
+                :class="['nav-item', 'nav-app', { 'is-active': !searching && activePanel === appPanel, 'is-empty': searching && app.matches === 0 }]"
+                :disabled="searching && app.matches === 0"
+                :aria-current="!searching && activePanel === appPanel ? 'page' : null"
+                @click="selectPanel(appPanel)"
+            >
+                <i class="fas fa-server nav-icon" aria-hidden="true"></i>
+                <span class="nav-label">{{ appPanel }}</span>
+                <span v-if="searching" class="nav-count">{{ app.matches }}</span>
+                <b-spinner v-else-if="app.loading && !app.status" small class="nav-loading" label="Checking the app"></b-spinner>
+                <span
+                    v-else-if="app.status"
+                    :class="['nav-health', `is-${app.status}`]"
+                    :title="appStatusText"
+                >
+                    <span class="sr-only">{{ appStatusText }}</span>
+                </span>
+            </button>
+        </template>
     </nav>
 
     <div ref="content" class="settings-content">
-        <div v-if="loading && groups.length === 0" class="settings-state">
+        <div v-if="showingApp"></div>
+        <div v-else-if="loading && groups.length === 0" class="settings-state">
             <b-spinner small variant="secondary"></b-spinner>
             <span>Loading the settings…</span>
         </div>
@@ -28,7 +51,7 @@
             <span>Could not load the settings: {{ loadError }}</span>
             <b-button size="sm" variant="outline-secondary" @click="$emit('retry')">Try again</b-button>
         </div>
-        <div v-else-if="searching && shownPanels.length === 0" class="settings-state">
+        <div v-else-if="searching && shownPanels.length === 0 && !(app && app.matches > 0)" class="settings-state">
             <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
             <span>No setting matches “{{ query.trim() }}”.</span>
             <b-button size="sm" variant="outline-secondary" @click="$emit('clear-query')">Clear the search</b-button>
@@ -66,6 +89,14 @@
                 </div>
             </div>
         </section>
+
+        <section
+            v-if="showingApp || (searching && app && app.matches > 0)"
+            :id="panelId(appPanel)"
+            class="settings-panel"
+        >
+            <slot name="app"></slot>
+        </section>
     </div>
 </div>
 </template>
@@ -73,6 +104,7 @@
 <script>
 import SettingRow from "@/views/settings/SettingRow.vue"
 import { asBoolean, countSettings, filterGroups, panelIcon, settingLabel } from "@/views/settings/settingsModel"
+import { APP_PANEL, STATUS_LABELS } from "@/views/settings/appHealthModel"
 
 export default {
     name: "SettingsView",
@@ -94,10 +126,24 @@ export default {
         highlightKey: { type: String, default: null },
         loading: { type: Boolean, default: false },
         loadError: { type: String, default: null },
+        // The App panel, for administrators: { status, loading, matches }. Its content is the `app` slot
+        app: { type: Object, default: null },
+    },
+    data() {
+        return {
+            appPanel: APP_PANEL,
+        }
     },
     computed: {
         searching() {
             return this.query.trim() !== ""
+        },
+        showingApp() {
+            return !!this.app && !this.searching && this.activePanel === APP_PANEL
+        },
+        appStatusText() {
+            const status = this.app && this.app.status
+            return status ? `App health: ${STATUS_LABELS[status] || status}` : ""
         },
         filteredGroups() {
             return this.searching ? filterGroups(this.groups, this.query) : this.groups
@@ -105,6 +151,9 @@ export default {
         shownPanels() {
             if (this.searching) {
                 return this.filteredGroups
+            }
+            if (this.showingApp) {
+                return []
             }
             const active = this.groups.find(panel => panel.panel === this.activePanel)
             return active ? [active] : this.groups.slice(0, 1)
@@ -288,6 +337,43 @@ export default {
     background: var(--var-color-lapislazuli);
 }
 
+.nav-separator {
+    flex: 0 0 auto;
+    height: 1px;
+    margin: 0.5rem 0.7rem;
+    background: var(--health-rule);
+}
+
+/* The App's health: a ring so that it does not read as the "unsaved" dot */
+.nav-health {
+    flex: 0 0 auto;
+    width: 0.6rem;
+    height: 0.6rem;
+    border: 2px solid #adb5bd;
+    border-radius: 50%;
+}
+
+.nav-health.is-ok {
+    border-color: var(--health-ok);
+}
+
+.nav-health.is-warning {
+    border-color: var(--health-warning);
+    background: var(--health-warning);
+}
+
+.nav-health.is-critical {
+    border-color: var(--health-critical);
+    background: var(--health-critical);
+}
+
+.nav-loading {
+    width: 0.75rem;
+    height: 0.75rem;
+    border-width: 0.12em;
+    color: #9aa1a7;
+}
+
 .settings-content {
     min-height: 0;
     padding: 1.25rem 1.5rem 1.75rem;
@@ -380,6 +466,13 @@ export default {
         flex: 0 0 auto;
         width: auto;
         padding: 0.4rem 0.65rem;
+    }
+
+    .nav-separator {
+        align-self: stretch;
+        width: 1px;
+        height: auto;
+        margin: 0.35rem 0.2rem;
     }
 
     .settings-content {

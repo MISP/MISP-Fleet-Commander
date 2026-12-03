@@ -23,7 +23,7 @@ def get(user_id: int) -> Union[User, None]:
 
 
 def getByEmail(email: str) -> Union[User, None]:
-    return User.query.filter_by(email=email).first()
+    return User.findForCredentials(email=email)
 
 
 def add(userData: dict) -> User:

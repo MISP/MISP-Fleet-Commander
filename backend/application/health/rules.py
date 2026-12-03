@@ -71,7 +71,7 @@ def isAuthFailure(status) -> bool:
 
 # --- Availability: from the connection test (`/servers/getVersion`) ------------------------------------------------
 
-@rule("auth_failed", "availability", requires_reachable=False)
+@rule("auth_failed", "availability", requires_reachable=False, recheck="connection")
 def authFailed(state, ctx):
     if not state.server.authkey:
         yield Finding("critical", "No API key configured", "MISP cannot be queried without an API key.",
@@ -83,7 +83,7 @@ def authFailed(state, ctx):
                       evidence={"status_code": status.get("_status_code")}, action=EDIT_SERVER)
 
 
-@rule("unreachable", "availability", requires_reachable=False)
+@rule("unreachable", "availability", requires_reachable=False, recheck="connection")
 def unreachable(state, ctx):
     status = state.status
     if status is None or not state.server.authkey or isAuthFailure(status):
@@ -95,7 +95,7 @@ def unreachable(state, ctx):
                       action=TEST_CONNECTION)
 
 
-@rule("slow", "availability", requires_reachable=False)
+@rule("slow", "availability", requires_reachable=False, recheck="connection")
 def slow(state, ctx):
     status = state.status
     if status is None or not status.get("version") or status.get("error") is not None:
@@ -109,7 +109,12 @@ def slow(state, ctx):
 
 # --- Freshness ------------------------------------------------------------------------------------------------------
 
-@rule("stale", "freshness", requires_reachable=False)
+def staleRecheck(subject):
+    """The snapshot's age is rechecked by a refresh, the connection test's by a test"""
+    return "connection" if subject == "connection" else "refresh"
+
+
+@rule("stale", "freshness", requires_reachable=False, recheck=staleRecheck)
 def stale(state, ctx):
     snapshotTimestamp = (state.snapshot or {}).get("timestamp")
     if not isinstance(snapshotTimestamp, (int, float)):
@@ -144,7 +149,7 @@ def fetchError(state, ctx):
                           evidence={"section": section}, action=REFRESH)
 
 
-@rule("outdated", "version")
+@rule("outdated", "version", recheck="connection")
 def outdated(state, ctx):
     snapshotVersion = state.server_settings.get("version")
     snapshotVersion = snapshotVersion if isinstance(snapshotVersion, dict) else {}
@@ -283,7 +288,7 @@ def linkOnMap(server, remoteId):
     return {"fleet_id": fleetId, "link": f"{server.id}-{remoteId}"}
 
 
-@rule("sync_link", "sync")
+@rule("sync_link", "sync", recheck="link")
 def syncLink(state, ctx):
     """One issue per sync link that is not `ok` (see `health/links.py`). A link that is configured but not used is
     reported as info only, whatever its test says: nothing depends on it"""

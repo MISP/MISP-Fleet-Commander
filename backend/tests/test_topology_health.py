@@ -331,6 +331,37 @@ def test_the_notice_brings_needs_attention_up_to_date(app, estate, notices, publ
     assert topologyModel.refreshFleets(user) == [] and published == []
 
 
+def test_a_sharing_group_gap_recheck_answers_from_the_map_computed_again(app, estate, notices, published, client,
+                                                                        auth_headers, monkeypatch):
+    """The refresh fixes the group; the answer must not come from the findings of before the fix"""
+    import application.models.healthRecheck as healthRecheck
+    import application.models.topology as topologyModel
+    from application import redisModel
+    user, fleetA, fleetB, servers = estate
+    s101, s102 = servers[101].id, servers[102].id
+    topologyModel.changed(user.id, fleetA.id, now=1000.0)
+    topologyModel.notice(fleetA.id, Emitter(), now=1010.0)
+    gapId = f'sg_gap:{s101}:{SG}:{s102}'
+    assert issuesOf(user)[gapId]['recheck'] == 'map'
+
+    refreshed = []
+
+    def refresh(who, server, found):
+        fixed = group(SG, 'Partners', [org(101), org(102)], servers=[(s102, False)])
+        redisModel.saveServerInfo(server.uuid, snapshot(101, hostOrg=org(101), groups=[fixed], links=[
+            linkTo(servers, 101, 102, push=True, test='unreachable')]))
+        topologyModel.serverChanged(server)
+        refreshed.append(server.id)
+    monkeypatch.setattr(healthRecheck, 'checkRefresh', refresh)
+
+    answer = client.post('/health/recheck', headers=auth_headers(user), json={'issue_id': gapId})
+    body = answer.get_json()
+    assert answer.status_code == 200, body
+    assert refreshed == [s101]
+    assert (body['check'], body['outcome'], body['issue']) == ('map', 'cleared', None)
+    assert redisModel.getTopologyHealth(fleetA.id)['sg_gaps'] == {}
+
+
 def test_a_fleet_without_a_view_asks_for_one_once(app, estate, notices, published):
     from application import redisModel
     user, fleetA, fleetB, servers = estate

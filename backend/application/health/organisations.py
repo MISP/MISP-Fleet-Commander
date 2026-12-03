@@ -3,6 +3,10 @@ UUIDs. Read from the digests each listing of a server's organisations leaves (se
 
 These matter because of sync: MISP matches organisations by UUID, and when sync brings a UUID it does not know under a
 name that is taken, it creates a second organisation named `name_<random>`.
+
+The organisation MISP creates on install is the exception: every server has its own, under the same default name and a
+random UUID. Those are different organisations by design, so a clash over that name (and the copies sync makes of one)
+is left out.
 """
 
 import re
@@ -12,6 +16,10 @@ from application.health.engine import Finding, rule
 
 # Servers named in an issue's detail before "and N more"
 SHOWN_SERVERS = 3
+
+# Names MISP gives the organisation it creates on install, when `MISP.org` is not set (`ORGNAME` on older versions),
+# compared as `organisationDigests.normalisedName` does
+INSTALL_ORGANISATION_NAMES = frozenset({"admin", "orgname"})
 
 
 def findingsFor(ctx, server) -> dict:
@@ -34,6 +42,20 @@ def looksCaptured(theirName: str, ourName: str) -> bool:
                         " ".join(theirName.split()).lower()) is not None
 
 
+def isInstallName(name: str) -> bool:
+    return " ".join(str(name or "").split()).lower() in INSTALL_ORGANISATION_NAMES
+
+
+def expectedClash(kind: str, entry: list, ourName: str) -> bool:
+    """A clash over the name of the organisation each server creates on install: `other_uuid` and `split_there`
+    clash over our name, `split_here` over theirs"""
+    if kind in ("other_uuid", "split_there"):
+        return isInstallName(ourName)
+    if kind == "split_here":
+        return isInstallName(entry[1])
+    return False
+
+
 def where(serverIds, names) -> str:
     if len(serverIds) == 1:
         return names.get(serverIds[0], f"server #{serverIds[0]}")
@@ -53,6 +75,8 @@ def fragment(kind: str, entry: list, ourName: str, names: dict) -> str:
 
 def mismatchFinding(uuid: str, found: dict, names: dict) -> Optional[Finding]:
     ourName = found.get("name") or uuid
+    found = {kind: [entry for entry in found.get(kind, []) if not expectedClash(kind, entry, ourName)]
+             for kind in ("other_uuid", "split_there", "split_here", "renamed")}
     uuidServers = sorted({entry[0] for kind in ("other_uuid", "split_there", "split_here")
                           for entry in found.get(kind, [])}, key=lambda id: (names.get(id, "").lower(), id))
     nameServers = sorted({entry[0] for entry in found.get("renamed", [])},
@@ -98,7 +122,7 @@ def mismatchFinding(uuid: str, found: dict, names: dict) -> Optional[Finding]:
     )
 
 
-@rule("organisation_mismatch", "sync")
+@rule("organisation_mismatch", "sync", recheck="organisations")
 def organisationMismatch(state, ctx):
     server = state.server
     if getattr(server, "fleet_id", None) is None:

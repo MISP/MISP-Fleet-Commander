@@ -7,12 +7,15 @@ Rules are plain functions registered with `@rule(...)`. They receive a `ServerSt
 `Finding`s; the engine turns findings into `Issue`s. Other modules add rules the same way, without touching the engine.
 Functions registered with `@enrich_issues` then add to the issues of a server what is known beyond it (what a broken
 link cuts off on the fleet's map).
+
+Each rule also says what to read again to recheck one of its issues on demand (`recheck`, see `RECHECKS`), so that the
+user does not wait for the next scheduled refresh after fixing something (see `models.healthRecheck`).
 """
 
 from dataclasses import dataclass, field
 from functools import cached_property
 import time
-from typing import Callable, Iterable, List, Optional
+from typing import Callable, Iterable, List, Optional, Union
 
 from application import redisModel
 
@@ -20,6 +23,10 @@ SEVERITIES = ("critical", "warning", "info")
 SEVERITY_RANK = {severity: rank for rank, severity in enumerate(SEVERITIES)}
 CATEGORIES = ("availability", "version", "workers", "sync", "sharing_groups", "services", "config", "freshness", "users",
               "queries")
+# What a recheck reads again: a connection test, a full refresh of the server, one sync link, one saved query on the
+# server, the organisations of the servers an issue names, or a full refresh followed by the Strategic View's
+# findings of the owner's fleets (rules that read those findings)
+RECHECKS = ("connection", "refresh", "link", "saved_query", "organisations", "map")
 
 DEFAULT_WORKER_WARNING_THRESHOLD = 10
 DEFAULT_WORKER_DANGER_THRESHOLD = 100
@@ -60,6 +67,7 @@ class Issue:
     # severity
     impact: Optional[dict] = None
     map: Optional[dict] = None
+    recheck: str = "refresh"
 
     def to_dict(self) -> dict:
         return {
@@ -77,6 +85,7 @@ class Issue:
             "first_seen": self.first_seen,
             "impact": plain_copy(self.impact),
             "map": plain_copy(self.map),
+            "recheck": self.recheck,
         }
 
 
@@ -201,29 +210,44 @@ def section_error(value) -> Optional[str]:
     return None
 
 
+Recheck = Union[str, Callable[[Optional[str]], str]]
+
+
 @dataclass
 class Rule:
     name: str
     category: str
     evaluate: Callable[[ServerState, Context], Iterable[Finding]]
     requires_reachable: bool = True
+    recheck: Recheck = "refresh"
+
+    def recheck_of(self, subject: Optional[str]) -> str:
+        """What a recheck of this rule's issue about `subject` reads again"""
+        kind = self.recheck(subject) if callable(self.recheck) else self.recheck
+        if kind not in RECHECKS:
+            raise ValueError(f"Rule `{self.name}` gave an unknown recheck `{kind}`")
+        return kind
 
 
 RULES: List[Rule] = []
 ENRICHERS: List[Callable[[List["Issue"], ServerState, Context], None]] = []
 
 
-def rule(name: str, category: str, requires_reachable: bool = True):
+def rule(name: str, category: str, requires_reachable: bool = True, recheck: Recheck = "refresh"):
     """Register a rule. Rules with `requires_reachable` (the default) read the snapshot's content; they are skipped
     while the server fails its connection test, so that one root cause is reported once and old data does not
-    produce misleading issues"""
+    produce misleading issues. `recheck` is one of `RECHECKS` (a full refresh by default), or a function of the
+    finding's subject when the rule reads several sources"""
     if category not in CATEGORIES:
         raise ValueError(f"Unknown category `{category}`")
+    if not callable(recheck) and recheck not in RECHECKS:
+        raise ValueError(f"Unknown recheck `{recheck}`")
 
     def decorator(fn):
         if any(registered.name == name for registered in RULES):
             raise ValueError(f"Rule `{name}` is already registered")
-        RULES.append(Rule(name=name, category=category, evaluate=fn, requires_reachable=requires_reachable))
+        RULES.append(Rule(name=name, category=category, evaluate=fn, requires_reachable=requires_reachable,
+                          recheck=recheck))
         return fn
     return decorator
 
@@ -263,6 +287,7 @@ def _runRules(rules: Iterable[Rule], state: ServerState, ctx: Context) -> List[I
                 evidence=finding.evidence,
                 action=finding.action,
                 map=finding.map,
+                recheck=registered.recheck_of(subject),
             ))
     return issues
 

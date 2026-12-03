@@ -3,6 +3,8 @@ from datetime import datetime
 import json
 import uuid
 from sqlalchemy import event, func, select
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import lazyload, load_only
 from sqlalchemy.schema import UniqueConstraint
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.dialects.sqlite import JSON
@@ -73,11 +75,26 @@ class User(BaseModel):
     # Not delete-orphan: fleets and servers are created from their owner's id, not added to these lists
     fleets = db.relationship("Fleet", uselist=True, cascade="all")
 
+    # What logging in and checking credentials read
+    CREDENTIAL_COLUMNS = ('id', 'email', 'hashed_password', 'apikey_hash', 'is_admin', 'must_change_password')
+
+    @classmethod
+    def findForCredentials(cls, **criteria):
+        """The user matching `criteria`. Loading a whole user joins their servers and pin lists: when the database
+        schema is behind the code, that fails, and the user is then read alone, so that an administrator can still
+        log in and update the schema from the App settings"""
+        try:
+            return cls.query.filter_by(**criteria).first()
+        except OperationalError:
+            db.session.rollback()
+            columns = [getattr(cls, name) for name in cls.CREDENTIAL_COLUMNS]
+            return cls.query.options(lazyload('*'), load_only(*columns)).filter_by(**criteria).first()
+
     @classmethod
     def byAPIKey(cls, apikey):
         if not apikey:
             return None
-        return cls.query.filter_by(apikey_hash=hash_API_key(apikey)).first()
+        return cls.findForCredentials(apikey_hash=hash_API_key(apikey))
 
     def setAPIKey(self, apikey):
         self.apikey_hash = hash_API_key(apikey) if apikey else None
@@ -88,7 +105,7 @@ class User(BaseModel):
 
     @classmethod
     def authenticate(cls, email, password_candidate):
-        user = User.query.filter_by(email=email).first()
+        user = cls.findForCredentials(email=email)
         if user and user.verify_password(password_candidate):
             return user
         return None
@@ -173,6 +190,11 @@ class Server(BaseModel):
                         db.ForeignKey('fleets.id'),
                         nullable=False,
                         index=True)
+    # Pinned servers stay at the top of their fleet's table. A server has one owner, so the pin is theirs
+    pinned = db.Column(db.Boolean,
+                       nullable=False,
+                       default=False,
+                       server_default='0')
     # server_query_id = db.Column(db.Integer,
     #                     db.ForeignKey('server_queries.id'),
     #                     nullable=True,
