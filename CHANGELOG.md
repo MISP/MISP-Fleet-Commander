@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.0 (unreleased)
+## 1.1.0 (unreleased)
 
 The first release since 1.0. It adds health tracking across fleets, baselines, fleet-wide MispQL queries, built-in usage monitoring, jobs, and a new Strategic View, and closes several security gaps.
 
