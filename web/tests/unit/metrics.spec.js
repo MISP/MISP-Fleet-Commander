@@ -367,3 +367,21 @@ describe("fleet Usage tab", () => {
         expect(metrics.usageServerOf(undefined)).toBe(null)
     })
 })
+
+describe("loginCadence", () => {
+    it("says nothing while MISP searches its log quickly", () => {
+        expect(metrics.loginCadence(null)).toBe(null)
+        expect(metrics.loginCadence({ logins_slow: false, logins_read_ms: 380, logins_every_s: 60 })).toBe(null)
+    })
+
+    it("says how often the log is read and how long the last read took", () => {
+        expect(metrics.loginCadence({ logins_slow: true, logins_read_ms: 4640, logins_every_s: 900 }))
+            .toEqual({ every: "15 minutes", took: "4.6 s" })
+        expect(metrics.loginCadence({ logins_slow: true, logins_read_ms: 5010, logins_every_s: 900 }).took).toBe("5 s")
+        expect(metrics.loginCadence({ logins_slow: true, logins_read_ms: 32000, logins_every_s: 3600 }))
+            .toEqual({ every: "60 minutes", took: "32 s" })
+        expect(metrics.loginCadence({ logins_slow: true, logins_read_ms: 95000, logins_every_s: 900 }).took)
+            .toBe("1 min 35 s")
+        expect(metrics.loginCadence({ logins_slow: true, logins_read_ms: null, logins_every_s: 900 }).took).toBe(null)
+    })
+})

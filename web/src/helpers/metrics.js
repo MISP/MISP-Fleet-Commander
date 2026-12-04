@@ -336,6 +336,24 @@ export function loginBars(series, rangeKey, interval) {
     }
 }
 
+/** MISP's own script adding the indexes its log table lacks by default (run on the MISP server) */
+export const INDEX_LOGS_COMMAND = "/var/www/MISP/app/Console/cake Admin runDBScript indexLogs"
+
+/** Why a server's logins are read less often than the other figures, from its collection state: null while MISP
+ * searches its log quickly, else how often it is read (`every`, words) and how long the last read took (`took`) */
+export function loginCadence(state) {
+    if (!state || !state.logins_slow) {
+        return null
+    }
+    const minutes = Math.round((toNumber(state.logins_every_s) || 0) / 60)
+    const seconds = toNumber(state.logins_read_ms) === null ? null : toNumber(state.logins_read_ms) / 1000
+    return {
+        every: minutes === 1 ? "minute" : `${minutes} minutes`,
+        // A tenth of a second is enough to tell slow from fast
+        took: seconds === null ? null : seconds < 60 ? `${trimmed(seconds, 1)} s` : formatDuration(seconds),
+    }
+}
+
 /** Hourly counts laid out as days (rows, oldest first) × the 24 hours of the day, in the browser's time zone.
  * A cell is null when no sample covers that hour, and `future` past the current hour */
 export function hourMatrix(points, days, now) {
