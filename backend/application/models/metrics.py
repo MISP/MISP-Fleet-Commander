@@ -8,6 +8,11 @@ Logins are counted, never stored: each collection reads the login and failed-log
 previous read and counts those above the last log id counted (the cursor). The first collection of a server reads
 the past 90 days instead (fewer when MISP's 5000-entry limit is hit) and stores them as hourly counts.
 
+MISP's log table has no index on its dates unless the admin adds them (`cake Admin runDBScript indexLogs`): each read
+is then a full scan of the table. Every regular read is timed; once one takes LOGIN_SLOW_MS or more, the log is read
+only every LOGIN_SLOW_INTERVAL until a read takes less than LOGIN_FAST_MS again. Nothing is lost in between: the next
+read covers the time since the previous one.
+
 Once a server answers, the collection asks it which account Fleet Commander's API key belongs to: that account's API
 requests and logins are Fleet Commander's own, not usage, and are left out.
 """
@@ -33,6 +38,11 @@ BACKFILL_DAYS = (90, 30, 14, 7)
 # it ran are not missed (the cursor keeps them from being counted twice)
 LOGIN_WINDOW_MARGIN_MINUTES = 10
 LOGIN_WINDOW_MAX_MINUTES = 24 * 60
+# A regular login read this slow is most likely a full scan of MISP's log: read it every LOGIN_SLOW_INTERVAL only,
+# until a read is under LOGIN_FAST_MS again (in between, the server keeps the state it had)
+LOGIN_SLOW_MS = 2000
+LOGIN_FAST_MS = 1000
+LOGIN_SLOW_INTERVAL = 15 * 60
 ERROR_MAX_LENGTH = 500
 
 # When the collection task last ran, whatever it found to do: the Usage tabs tell when the workers no longer run it
@@ -91,12 +101,32 @@ class LoginState:
     cursor: Optional[int] = None
     backfilled: bool = False
     read_at: Optional[int] = None
+    slow: bool = False
+    tried_at: Optional[int] = None
 
     @classmethod
     def of(cls, state: Optional[MetricState]):
         if state is None:
             return cls()
-        return cls(state.login_cursor, bool(state.logins_backfilled), state.logins_read_at)
+        return cls(state.login_cursor, bool(state.logins_backfilled), state.logins_read_at, bool(state.logins_slow),
+                   state.logins_tried_at)
+
+
+def slowAfter(was_slow: bool, read_ms: int) -> bool:
+    """Whether MISP is slow to search its log after a regular read that took `read_ms`"""
+    if read_ms >= LOGIN_SLOW_MS:
+        return True
+    if read_ms < LOGIN_FAST_MS:
+        return False
+    return was_slow
+
+
+def loginReadDue(state: LoginState, interval_seconds: int, now: int) -> bool:
+    """Whether this collection reads the log: always, unless MISP is slow to search it and it was tried less than
+    LOGIN_SLOW_INTERVAL ago (half a collection interval early is on time: collections don't start on the second)"""
+    if not state.slow or state.tried_at is None:
+        return True
+    return now - state.tried_at >= LOGIN_SLOW_INTERVAL - interval_seconds / 2
 
 
 def answerError(answer) -> Optional[str]:
@@ -186,16 +216,21 @@ def readLogEntries(target: Target, created: str, own: Optional[catalogue.OwnAcco
 
 def readLogins(target: Target, state: LoginState, interval_seconds: int, now: int,
                own: Optional[catalogue.OwnAccount] = None) -> dict:
-    """{counts, cursor, hours, backfilled, error}: `counts` (None when the log could not be read) go into the raw
-    sample, `hours` (backfill only) into hour rows. The logins of Fleet Commander's own account (`own`, when it could
-    be read) are not counted"""
+    """{counts, cursor, hours, backfilled, read_ms, error}: `counts` (None when the log could not be read, or was not
+    this time) go into the raw sample, `hours` (backfill only) into hour rows, `read_ms` is how long a regular read
+    took (None when there was none). The logins of Fleet Commander's own account (`own`, when it could be read) are
+    not counted"""
     if not state.backfilled:
         return backfillLogins(target, now, own)
+    if not loginReadDue(state, interval_seconds, now):
+        return {'counts': None, 'read_ms': None, 'error': None}
+    started = time.perf_counter()
     entries, full, error = readLogEntries(target, f'{loginWindowMinutes(state, interval_seconds, now)}m', own)
+    readMs = int((time.perf_counter() - started) * 1000)
     if error is not None:
-        return {'counts': None, 'error': error}
+        return {'counts': None, 'read_ms': readMs, 'error': error}
     counts, cursor = countLogins(entries, state.cursor)
-    result = {'counts': counts, 'cursor': cursor, 'error': None}
+    result = {'counts': counts, 'cursor': cursor, 'read_ms': readMs, 'error': None}
     if full:
         result['error'] = f'Logins: more than {LOG_LIMIT} log entries since the previous collection, some were not counted'
     return result
@@ -322,6 +357,10 @@ def storeCollection(server_id: int, result: dict, now: Optional[int] = None) -> 
     logins = result.get('logins') or {}
     if logins.get('backfilled'):
         state.logins_backfilled = True
+    if logins.get('read_ms') is not None:
+        state.logins_read_ms = logins['read_ms']
+        state.logins_tried_at = now
+        state.logins_slow = slowAfter(bool(state.logins_slow), logins['read_ms'])
     if logins.get('counts') is not None:
         values.update(logins['counts'])
         state.logins_total = (state.logins_total or 0) + logins['counts']['logins']

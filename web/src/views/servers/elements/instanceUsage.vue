@@ -90,6 +90,28 @@
                                 :partial-since="loginPartialSince"
                                 :height="228"
                             ></TimeSeriesChart>
+                            <div v-if="loginCadence" class="login-cadence" role="note">
+                                <i class="fas fa-fw fa-hourglass-half" aria-hidden="true"></i>
+                                <div class="cadence-text">
+                                    <p class="cadence-lead">
+                                        <strong>Logins are read every {{ loginCadence.every }}</strong><template v-if="loginCadence.took">: searching MISP's log took {{ loginCadence.took }}.</template><template v-else>: MISP is slow to search its log.</template>
+                                        Its log table probably has no indexes. Adding them on the MISP server brings this back to every collection:
+                                    </p>
+                                    <div class="cadence-command">
+                                        <code><template v-for="(part, index) in commandParts">{{ part }}<wbr :key="index"></template></code>
+                                        <button
+                                            type="button"
+                                            class="btn btn-link cadence-copy"
+                                            :title="commandCopied ? 'Copied' : 'Copy the command'"
+                                            :aria-label="commandCopied ? 'Copied' : 'Copy the command'"
+                                            @click="copyIndexCommand"
+                                        >
+                                            <i :class="['fas', 'fa-fw', commandCopied ? 'fa-check' : 'fa-copy']" aria-hidden="true"></i>
+                                        </button>
+                                    </div>
+                                    <p class="cadence-foot">A one-off reindex: on a large log it can take a few minutes.</p>
+                                </div>
+                            </div>
                         </div>
                         <div class="chart-card activity-heatmap">
                             <HourHeatmap
@@ -219,8 +241,8 @@ import { mapGetters, mapState } from "vuex"
 import api from "@/api/metrics"
 import { OPEN_SETTINGS_EVENT } from "@/views/settings/settingsModel"
 import {
-    apiRequestsSeries, apiRequestsSubtitle, changePhrase, collectionStatus, DEFAULT_RANGE, HOUR, loginBars, rangeOf,
-    ratio, snapshotValues, stalledNotice,
+    apiRequestsSeries, apiRequestsSubtitle, changePhrase, collectionStatus, DEFAULT_RANGE, HOUR, INDEX_LOGS_COMMAND,
+    loginBars, loginCadence, rangeOf, ratio, snapshotValues, stalledNotice,
 } from "@/helpers/metrics"
 import MetricTile from "@/components/ui/charts/MetricTile.vue"
 import RangePicker from "@/components/ui/charts/RangePicker.vue"
@@ -269,6 +291,8 @@ export default {
         return {
             HOUR,
             HEATMAP_DAYS,
+            INDEX_LOGS_COMMAND,
+            commandCopied: false,
             rangeKey: DEFAULT_RANGE,
             data: null,
             loading: false,
@@ -404,6 +428,13 @@ export default {
                 { key: "failed_logins", label: "Failed logins", points: this.loginBarsData.failed_logins },
             ]
         },
+        loginCadence() {
+            return this.data ? loginCadence(this.data.state) : null
+        },
+        // On a narrow card the command's path breaks after a slash rather than inside a name
+        commandParts() {
+            return INDEX_LOGS_COMMAND.split(/(?<=\/)/)
+        },
         loginPartialSince() {
             if (!this.data) {
                 return null
@@ -488,6 +519,34 @@ export default {
         this.reload()
     },
     methods: {
+        copyIndexCommand() {
+            const done = () => {
+                this.commandCopied = true
+                setTimeout(() => { this.commandCopied = false }, 1500)
+            }
+            // The clipboard API exists only on https (or localhost); a Fleet Commander served over http copies through
+            // a selected text field instead
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(INDEX_LOGS_COMMAND).then(done).catch(() => {})
+                return
+            }
+            const field = document.createElement("textarea")
+            field.value = INDEX_LOGS_COMMAND
+            field.setAttribute("readonly", "")
+            field.style.position = "fixed"
+            field.style.opacity = "0"
+            document.body.appendChild(field)
+            field.select()
+            try {
+                if (document.execCommand("copy")) {
+                    done()
+                }
+            } catch (error) {
+                // Nothing copied: the command stays selectable by hand
+            } finally {
+                document.body.removeChild(field)
+            }
+        },
         openMonitoringSetting() {
             this.$root.$emit(OPEN_SETTINGS_EVENT, { focus: "monitoring_enabled" })
         },
@@ -576,6 +635,70 @@ export default {
 <style scoped src="@/components/ui/charts/usageLayout.css"></style>
 
 <style scoped>
+/* Why the logins are read less often, under their chart: quiet, the chart stays the subject */
+.login-cadence {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    margin-top: 0.6rem;
+    padding: 0.5rem 0.65rem;
+    border-left: 3px solid var(--health-info);
+    border-radius: 4px;
+    background: var(--health-info-tint);
+    font-size: 0.8rem;
+    line-height: 1.45;
+}
+
+.login-cadence > i {
+    color: var(--health-info-ink);
+}
+
+.cadence-text {
+    min-width: 0;
+}
+
+.cadence-lead,
+.cadence-foot {
+    margin: 0;
+}
+
+.cadence-foot {
+    color: #6c757d;
+}
+
+.cadence-command {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin: 0.35rem 0;
+    padding: 0.2rem 0.25rem 0.2rem 0.5rem;
+    border: 1px solid #e4e7ec;
+    border-radius: 4px;
+    background: #fff;
+}
+
+.cadence-command code {
+    flex: 1;
+    min-width: 0;
+    color: var(--var-color-yankeesblue);
+    font-size: 0.75rem;
+    overflow-wrap: break-word;
+    user-select: all;
+}
+
+.cadence-copy {
+    flex: none;
+    padding: 0 0.25rem;
+    font-size: 0.8rem;
+    line-height: 1.5;
+    color: #6c757d;
+}
+
+.cadence-copy:hover,
+.cadence-copy:focus {
+    color: var(--var-color-yankeesblue);
+}
+
 @media (min-width: 1100px) {
     .internals-grid {
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
