@@ -84,9 +84,6 @@ function handleError(error, errorCb) {
     }
     if (error !== undefined && error !== null) {
         if (error.message) {
-            if (error._showToLoginPage) {
-                showGoToLoginPageToast(error)
-            }
             errorCb(error.message)
             return
         }
