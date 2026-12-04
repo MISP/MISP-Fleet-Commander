@@ -137,23 +137,14 @@ export default {
             const hasSaved = Object.keys(saved).length > 0
             const { positions, added } = hasSaved ? completePositions(saved, topology) : { positions: null, added: {} }
             this.drawn = topology
+            this.connectStopHeard = false
             this.index = indexTopology(topology)
             this.labels = displayLabels(topology)
             this.managedKeys = new Set(topology.nodes.filter((node) => node.kind === "managed").map((node) => node.key))
-            // Every node pinned: Pivotick would still run its opening cool-down (about 45 frames) before it is ready,
-            // with nothing to move. Ended at its first tick; later runs (a drag, Re-arrange) go on as usual
-            let coolOpening = hasSaved
+            // Every node pinned (a saved layout): Pivotick ends the opening run at its first frame
             const options = graphOptions({
                 pinned: hasSaved,
                 callbacks: this.callbacks(),
-                simulationCallbacks: {
-                    onTick: () => {
-                        if (coolOpening) {
-                            coolOpening = false
-                            this.settleNow()
-                        }
-                    },
-                },
                 tooltip: (element) => this.tooltip(element),
                 hullLabel: () => this.hullLabel,
                 managedKeys: this.managedKeys,
@@ -190,9 +181,8 @@ export default {
             } else if (Object.keys(added).length > 0) {
                 this.$emit("positions", { positions: added, replace: false })
             }
+            // Opening the hull restarts the simulation: every node is pinned now, so that run ends at its first frame
             this.addHull()
-            // Opening the hull warms the simulation again (about 50 frames over pinned nodes)
-            this.settleNow()
             this.busy = ""
             this.ready = true
             this.$nextTick(() => {
@@ -212,14 +202,6 @@ export default {
                 this.applyConnecting(this.connecting)
                 this.$emit("ready")
             })
-        },
-        // End the simulation's current run at its next tick, the way a run ends by itself (heat 0): its frame loop
-        // keeps going, so a drag still moves and redraws its node (stopping the simulation would end the loop too)
-        settleNow() {
-            const simulation = this.graph && this.graph.simulation
-            if (simulation && typeof simulation.reheat === "function") {
-                simulation.reheat(0)
-            }
         },
         teardown() {
             clearTimeout(this.readyTimer)
@@ -463,8 +445,24 @@ export default {
             if (!manager || !this.ready) {
                 return
             }
+            if (!this.connectStopHeard) {
+                // Pivotick leaves connect mode by itself on Escape when the canvas has focus (and stops the key there):
+                // the parent leaves it too. When the parent ends it, `connecting` is already off
+                this.connectStopHeard = true
+                manager.on("stop", () => {
+                    if (this.connecting && !this.connectArming) {
+                        this.$emit("connect-escape")
+                    }
+                })
+            }
             if (on && !manager.isActive()) {
-                manager.startNodeClickConnection()
+                // Starting the mode first ends any earlier one, which announces a stop: not the user's Escape
+                this.connectArming = true
+                try {
+                    manager.startNodeClickConnection()
+                } finally {
+                    this.connectArming = false
+                }
             } else if (!on && manager.isActive()) {
                 manager.exitClickConnectionMode()
             }

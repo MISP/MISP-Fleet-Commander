@@ -19,6 +19,7 @@
                 @positions="queuePositions"
                 @ready="onMapReady"
                 @connect="onMapConnect"
+                @connect-escape="escapeConnect"
             ></FleetMap>
 
             <div v-if="loading && !topology" class="sv-state" role="status">
