@@ -2,7 +2,7 @@ import json
 from typing import List, Optional, Union
 from application.DBModels import Server
 from application.controllers.utils import mispGetRequest, mispPostRequest, mispRequestError, responseJson
-from application.models.plugins import BasePlugin, PluginResponse, SuccessPluginResponse, FailPluginResponse
+from application.models.plugins import BasePlugin, ErrorPluginResponse, PluginResponse, SuccessPluginResponse, FailPluginResponse
 
 
 class GalaxyImport(BasePlugin):
@@ -14,23 +14,17 @@ class GalaxyImport(BasePlugin):
     ]
 
     def action(self, server: Server, data: Optional[dict] = {}) -> Union[PluginResponse, List[PluginResponse]]:
-        payload = data.get('payload', None)
         try:
-            payload = json.loads(payload)
+            payload = json.loads(data.get('payload') or '')
         except Exception as e:
-            return FailPluginResponse({}, [str(e)])
-        result = GalaxyImport.importGalaxy(server, payload)
-        return result
-
+            return ErrorPluginResponse({}, [f'Invalid JSON: {e}'])
+        return GalaxyImport.importGalaxy(server, payload)
 
     @classmethod
-    def importGalaxy(cls, server: Server, payload: str) -> PluginResponse:
-        result = None
-        if payload is None:
-            result = FailPluginResponse({}, [f'Invalid parameters (payload: `{payload}`)'])
-
-        result = GalaxyImport.doImport(server, payload)
-        return result
+    def importGalaxy(cls, server: Server, payload) -> PluginResponse:
+        if not isinstance(payload, (list, dict)) or not payload:
+            return ErrorPluginResponse({}, ['The JSON must hold the galaxy clusters to import, such as [{"GalaxyCluster": {…}}]'])
+        return GalaxyImport.doImport(server, payload)
 
     @classmethod
     def doImport(cls, server: Server, payload: dict) -> PluginResponse:

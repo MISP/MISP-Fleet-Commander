@@ -115,6 +115,23 @@ class UnitResult:
         return 'ok' if self.ok else 'error'
 
 
+def shownParams(kind: str, params: dict) -> dict:
+    """The params as the job shows them: credential-named fields hidden, then what the plugin hides in its own"""
+    shown = redact(params)
+    if kind not in ('plugin_action', 'plugin_quick_action') or not isinstance(shown.get('data'), dict):
+        return shown
+    import application
+    from application.models.plugins import getPluginFromID
+    plugin = getPluginFromID(application.loadedPlugins or [], shown.get('plugin_id'))
+    hide = getattr((plugin or {}).get('instance'), 'redactedParameters', None)
+    if hide is not None:
+        try:
+            shown['data'] = hide(shown['data'])
+        except Exception:
+            shown['data'] = REDACTED  # Never shown in clear because hiding failed
+    return shown
+
+
 def create(user: User, kind: str, servers: Iterable[Server], params: Optional[dict] = None, title: str = '',
            fleet: Optional[Fleet] = None, commit: bool = True) -> Job:
     """A queued job with one pending result per server. `params` are stored twice: redacted for display, and as
@@ -129,7 +146,7 @@ def create(user: User, kind: str, servers: Iterable[Server], params: Optional[di
         fleet_name=fleet.name if fleet is not None else '',
         kind=kind,
         title=(title or '')[:TITLE_MAX_LENGTH],
-        params=redact(params or {}),
+        params=shownParams(kind, params or {}),
         status='queued',
         total=len(servers),
         created=time.time(),

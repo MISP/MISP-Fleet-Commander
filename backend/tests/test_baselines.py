@@ -104,11 +104,14 @@ GALAXY_UUID = "5165f976-6b17-4131-bcfc-652d1b11cc01"
     ({"type": "taxonomy_enabled", "key": "PAP", "expected": "0"}, {"expected": False}),
     ({"type": "galaxy_enabled", "key": GALAXY_UUID.upper(), "expected": True},
      {"key": GALAXY_UUID}),
+    # No label is made up from a list of what MISP ships: the editor sends the one the servers list, else the key shows
     ({"type": "object_template_active", "key": "cccdaaf6-c140-461c-8d1c-aa79bbd029e0", "expected": "true"},
-     {"expected": True, "label": "abuseipdb"}),
-    # MISP ships a few UUIDs in uppercase: keys are lowercased, and still find their name
+     {"expected": True, "label": ""}),
+    ({"type": "object_template_active", "key": "cccdaaf6-c140-461c-8d1c-aa79bbd029e0", "label": "abuseipdb"},
+     {"label": "abuseipdb"}),
+    # MISP ships a few UUIDs in uppercase: keys are lowercased
     ({"type": "object_template_active", "key": "B7341729-5A8A-439F-A775-6D814DA3C7B5"},
-     {"key": "b7341729-5a8a-439f-a775-6d814da3c7b5", "label": "btc-transaction"}),
+     {"key": "b7341729-5a8a-439f-a775-6d814da3c7b5"}),
     ({"type": "version_min", "key": "ignored", "expected": "v2.5"}, {"key": "", "expected": "2.5.0", "comparator": "gte"}),
     ({"type": "setting", "key": "MISP.baseurl", "expected": "https://x", "force": True}, {"forced": True}),
 ])

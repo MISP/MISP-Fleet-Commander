@@ -86,12 +86,13 @@ class ErrorPluginResponse(PluginResponse):
         super().__init__('error', data, errors, component, request)
 
 
-def toggleOutcome(done: str, noun: str, successes: List[str], errors: List[str]) -> PluginResponse:
+def toggleOutcome(done: str, noun: str, successes: List[str], errors: List[str], attempt: str = 'change') -> PluginResponse:
     """The response of a plugin that changed several items on one server, e.g. `enabled` 3 `taxonomies`. Any error
-    is listed, and a success with errors counts as failed for jobs: the server is not in the requested state"""
-    message = f'Successfully {done} {len(successes)} {noun}.' if successes else f'Could not change any {noun}.'
+    is listed, and a success with errors counts as failed for jobs: the server is not in the requested state.
+    `attempt`: the verb when nothing could be done (`Could not create any users`)"""
+    message = f'Successfully {done} {len(successes)} {noun}.' if successes else f'Could not {attempt} any {noun}.'
     if errors:
-        message += f' {len(errors)} {noun} could not be updated'
+        message += f' {len(errors)} {noun} could not be {done}'
     data = {'message': message, 'data': {'successes': successes, 'errors': errors}}
     return SuccessPluginResponse(data, errors) if successes else FailPluginResponse(data, errors)
 
@@ -168,6 +169,16 @@ class BasePlugin:
     def quickAction(self, servers: List[Server], data: Optional[dict]) -> PluginResponse:
         pass
 
+    def actionParameters(self, servers: List[Server]) -> dict:
+        """The action's parameters for these servers, for a plugin whose choices depend on what the servers hold
+        (see `application.models.pluginLists`): {action_parameters, listed, unlisted: [{server_id, name, error}]}"""
+        return {'action_parameters': self.action_parameters, 'listed': len(servers), 'unlisted': []}
+
+    def redactedParameters(self, data: dict) -> dict:
+        """The action's parameters as a job shows them. Fields named after a credential are already hidden; a
+        plugin hides here the secrets its own fields carry (passwords in a CSV, say)"""
+        return data
+
     def introspection(self):
         return {
             'view': type(self).view != BasePlugin.view,
@@ -175,6 +186,7 @@ class BasePlugin:
             'notifications': type(self).notifications != BasePlugin.notifications,
             'action': type(self).action != BasePlugin.action,
             'quickAction': type(self).quickAction != BasePlugin.quickAction,
+            'dynamicParameters': type(self).actionParameters != BasePlugin.actionParameters,
         }
 
 
@@ -238,6 +250,9 @@ def doAction(server: Server, plugin, data: Optional[dict]) -> dict:
         flaskApp.logger.error('doAction failed for plugin {0}. Error: {1}'.format(plugin['id'], str(e)))
         actionResult = FailPluginResponse({}, [str(e)])
     return actionResult.response()
+
+def getActionParameters(plugin, servers: List[Server]) -> dict:
+    return plugin['instance'].actionParameters(servers)
 
 def doQuickAction(server: Server, plugin, data: Optional[dict]) -> dict:
     pluginInstance = plugin['instance']

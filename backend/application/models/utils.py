@@ -57,7 +57,9 @@ async def asyncFetcher(server, urls, timeout=None) -> list[dict]:
         return results
 
 
-async def asyncFetcherManyServer(servers, url, resultCallback, timeout=None, max_concurrency=None):
+async def asyncFetcherManyServer(servers, url, resultCallback, timeout=None, max_concurrency=None, connect_timeout=None):
+    """`connect_timeout`: how long a server may take to accept the connection, so that one that never answers
+    fails early instead of holding the others' answers for the whole `timeout`"""
     timeout = defaultMispTimeout() if timeout is None else timeout
     base_headers = {
         "Authorization": '---',
@@ -66,7 +68,7 @@ async def asyncFetcherManyServer(servers, url, resultCallback, timeout=None, max
     }
     async def fetch(session, url, headers, server_id, skip_ssl, timeout_sec, resultCallback):
         timer = time.perf_counter()
-        timeout = aiohttp.ClientTimeout(total=timeout_sec)
+        timeout = aiohttp.ClientTimeout(total=timeout_sec, sock_connect=connect_timeout)
         result = None
         try:
             async with session.get(url, headers=headers, ssl=not skip_ssl, timeout=timeout) as response:
@@ -79,6 +81,8 @@ async def asyncFetcherManyServer(servers, url, resultCallback, timeout=None, max
                     result = await response.text()
         except aiohttp.ClientConnectorError as e:
             result = {"error": "Connection Error: " + str(e)}
+        except aiohttp.ConnectionTimeoutError:
+            result = {"error": f"Connection timeout ({connect_timeout}s)" if connect_timeout else f"Timeout Exception ({timeout_sec}s)"}
         except (aiohttp.ServerTimeoutError, asyncio.TimeoutError):
             result = {"error": f"Timeout Exception ({timeout_sec}s)"}
         except Exception as e:

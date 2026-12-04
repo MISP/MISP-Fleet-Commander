@@ -14,7 +14,7 @@
                             :title="tag"
                             :disabled="disabled"
                             variant="info"
-                            >{{ textByValue[tag] }}</b-form-tag>
+                            >{{ textByValue[tag] || tag }}</b-form-tag>
                         </li>
                         <b-button
                             variant="danger"
@@ -26,7 +26,7 @@
                         </b-button>
                     </ul>
 
-                    <b-dropdown size="sm" variant="outline-secondary" block menu-class="w-100" boundary="scrollParent">
+                    <b-dropdown size="sm" variant="outline-secondary" block menu-class="w-100" boundary="scrollParent" @shown="focusSearch">
                         <template #button-content>
                             <b-icon icon="tag-fill"></b-icon> Choose
                         </template>
@@ -78,9 +78,13 @@
                                             v-for="option in availableOptions"
                                             :key="option.value"
                                             :disabled="!isSelected(option.value)"
+                                            :title="option.description || option.text"
                                             @click="onOptionClick(option.value, addTag)"
                                         >
-                                            {{ option.text }}
+                                            <span class="picker-option">
+                                                <span class="picker-option-text">{{ option.short || option.text }}</span>
+                                                <small v-if="option.hint" :class="hintClass(option)">{{ option.hint }}</small>
+                                            </span>
                                         </b-dropdown-item-button>
                                     </b-dropdown-group>
                                 </div>
@@ -90,9 +94,13 @@
                                     v-for="option in availableOptions"
                                     :key="option.value"
                                     :disabled="!isSelected(option.value)"
+                                    :title="option.description || option.text"
                                     @click="onOptionClick(option.value, addTag)"
                                 >
-                                    {{ option.text }}
+                                    <span class="picker-option">
+                                        <span class="picker-option-text">{{ option.short || option.text }}</span>
+                                        <small v-if="option.hint" :class="hintClass(option)">{{ option.hint }}</small>
+                                    </span>
                                 </b-dropdown-item-button>
                             </template>
     
@@ -162,6 +170,9 @@ export default {
         },
     },
     methods: {
+        hintClass(option) {
+            return ['picker-option-hint', option.hint_variant ? `picker-option-hint-${option.hint_variant}` : '']
+        },
         isSelected(value) {
             return this.selected_value.indexOf(value) === -1
         },
@@ -187,6 +198,11 @@ export default {
             });
             this.search = ''
         },
+        focusSearch() {
+            if (this.$refs.search_input) {
+                this.$refs.search_input.focus()
+            }
+        },
         clearAll(removeTag) {
             this.selected_value.forEach(value => {
                 removeTag(value)
@@ -195,15 +211,39 @@ export default {
     },
     mounted() {
         this.selected_value = this.value
-        search_input
-        this.$root.$on('bv::dropdown::shown', bvEvent => {
-            this.$refs.search_input.focus()
-        })
     },
 }
 </script>
 
 <style scoped>
+.picker-option {
+    display: flex;
+    align-items: baseline;
+    gap: 0.75rem;
+}
+
+.picker-option-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.picker-option-hint {
+    flex: 0 0 auto;
+    color: #6c757d;
+    font-variant-numeric: tabular-nums;
+}
+
+.picker-option-hint-warning {
+    color: #8a5a00;
+}
+
+.picker-option-hint-success {
+    color: #1e7e34;
+}
+
 .dropdown-header:hover {
     color: #16181b;
     text-decoration: none;

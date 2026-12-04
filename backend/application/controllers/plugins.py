@@ -1,5 +1,6 @@
 from flask import Blueprint, request, jsonify
 # from flask import current_app as app
+from application import flaskApp
 from application.DBModels import Server
 from application import loadedPlugins
 from application.marshmallowSchemas import pluginsSchema
@@ -58,6 +59,29 @@ def runPluginInline(user, server_id, plugin_id, quick):
     if isinstance(unit.response, dict):
         return jsonify(unit.response)
     return jsonify({'status': 'fail', 'data': {}, 'error': [unit.summary]})
+
+
+@BPplugins.route('/plugins/actionParameters/<plugin_id>', methods=['POST'])
+@token_required
+def actionParameters(user, plugin_id):
+    """The action's parameters for the servers it is about to run on (`{"server_ids": [...]}`), for plugins whose
+    choices are listed from the servers themselves"""
+    import application
+    import application.models.userJobs as userJobs
+    plugin = pluginsModel.getPluginFromID(application.loadedPlugins or [], plugin_id)
+    if plugin is None or not plugin['features'].get('action'):
+        return jsonify({'error': f'Unknown plugin `{plugin_id}`'}), 404
+    try:
+        body = request.get_json(silent=True)
+        serverIds = userJobs.parseServerIds(body.get('server_ids') if isinstance(body, dict) else None)
+        servers = userJobs.ownedServers(user, serverIds)
+    except userJobs.JobError as e:
+        return jsonify({'error': e.message}), e.status
+    try:
+        return jsonify(pluginsModel.getActionParameters(plugin, servers))
+    except Exception as e:
+        flaskApp.logger.error('actionParameters failed for plugin {0}. Error: {1}'.format(plugin_id, str(e)))
+        return jsonify({'error': f'Could not get the parameters of `{plugin_id}`: {e}'}), 500
 
 
 @BPplugins.route('/plugins/doAction/<int:server_id>/<plugin_id>', methods=['POST'])
