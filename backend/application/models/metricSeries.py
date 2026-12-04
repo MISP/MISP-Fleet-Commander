@@ -14,6 +14,7 @@ from sqlalchemy import func
 from application.DBModels import db, MetricSample, MetricState
 from application.models import metricCatalogue as catalogue
 from application.models.metricRollups import DAY, HOUR, retention, summarise
+from application.models.metrics import LOGIN_SLOW_INTERVAL
 
 RANGES = {'24h': DAY, '7d': 7 * DAY, '30d': 30 * DAY, '90d': 90 * DAY, '1y': 365 * DAY}
 DEFAULT_RANGE = '7d'
@@ -124,6 +125,17 @@ def latestSamples(server_ids: list) -> dict:
     return {row.server_id: row for row in rows}
 
 
+def loginReading(state: Optional[MetricState], interval_s: int) -> dict:
+    """How the logins of a server are read: how long the last regular read took, whether MISP is slow to search its
+    log, and how often the log is read because of it (seconds)"""
+    slow = bool(state.logins_slow) if state else False
+    return {
+        'logins_read_ms': state.logins_read_ms if state else None,
+        'logins_slow': slow,
+        'logins_every_s': max(LOGIN_SLOW_INTERVAL, interval_s) if slow else interval_s,
+    }
+
+
 def collectionState(server, settings: dict) -> dict:
     state = db.session.get(MetricState, server.id)
     return {
@@ -134,6 +146,7 @@ def collectionState(server, settings: dict) -> dict:
         'last_attempt': state.last_attempt if state else None,
         'last_success': state.last_success if state else None,
         'last_error': state.last_error if state else None,
+        **loginReading(state, settings['interval']),
     }
 
 

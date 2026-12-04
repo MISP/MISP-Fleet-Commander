@@ -209,6 +209,7 @@ def fleetSeries(fleet, rangeName: str, tier: str, keys: list, settings: dict, no
                 'last_attempt': state.last_attempt if state else None,
                 'last_success': state.last_success if state else None,
                 'last_error': state.last_error if state else None,
+                **metricSeries.loginReading(state, settings['interval']),
             },
         })
     return {

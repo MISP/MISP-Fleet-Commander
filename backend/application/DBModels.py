@@ -853,6 +853,16 @@ class MetricState(BaseModel):
                                   server_default='0')
     logins_read_at = db.Column(db.Integer,
                                nullable=True)
+    # How long the last regular login read took, when it was tried, and whether MISP is slow to search its log (then
+    # the log is read every few collections only)
+    logins_read_ms = db.Column(db.Integer,
+                               nullable=True)
+    logins_tried_at = db.Column(db.Integer,
+                                nullable=True)
+    logins_slow = db.Column(db.Boolean,
+                            nullable=False,
+                            default=False,
+                            server_default='0')
     logins_total = db.Column(db.Integer,
                              nullable=False,
                              default=0,

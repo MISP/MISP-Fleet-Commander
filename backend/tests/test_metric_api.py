@@ -166,14 +166,16 @@ def test_collection_state(db, owned, monkeypatch):
     server = owned[2]
     answer = series(server, "24h", "raw", ["events"], SETTINGS)
     assert answer["state"] == {"enabled": True, "fleet_monitored": True, "has_authkey": True, "interval_s": 600,
-                               "last_attempt": None, "last_success": None, "last_error": None}
+                               "last_attempt": None, "last_success": None, "last_error": None,
+                               "logins_read_ms": None, "logins_slow": False, "logins_every_s": 600}
     metrics.storeCollection(server.id, {"values": {}, "errors": ["Statistics: Server unreachable"], "logins": None},
                             now=1234)
     server.fleet.is_monitored = False
     db.session.commit()
     state = series(server, "24h", "raw", ["events"], dict(SETTINGS, enabled=False))["state"]
     assert state == {"enabled": False, "fleet_monitored": False, "has_authkey": True, "interval_s": 600,
-                     "last_attempt": 1234, "last_success": None, "last_error": "Statistics: Server unreachable"}
+                     "last_attempt": 1234, "last_success": None, "last_error": "Statistics: Server unreachable",
+                     "logins_read_ms": None, "logins_slow": False, "logins_every_s": 600}
 
 
 # --- Benchmarks -------------------------------------------------------------------------------------------------------

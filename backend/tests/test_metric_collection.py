@@ -224,6 +224,7 @@ def test_logins_above_the_cursor_are_counted(monkeypatch):
                                                    logRow(102, "login_fail", now - 40),
                                                    logRow(103, "login", now - 30)]}).install(monkeypatch)
     result = readLogins(target(), backfilledState(cursor=100, read_at=now - 600), 600, now)
+    assert isinstance(result.pop("read_ms"), int)
     assert result == {"counts": {"logins": 2, "failed_logins": 1}, "cursor": 103, "error": None}
     assert misp.calls == [("LOGS", "20m")]  # 10 minutes since the last read, plus the margin
 
@@ -281,6 +282,7 @@ def test_unreadable_logs(monkeypatch):
     from application.models.metrics import readLogins
     FakeMisp(logs=lambda created: {"error": "Insufficent permission", "_status_code": 405}).install(monkeypatch)
     result = readLogins(target(), backfilledState(cursor=7), 600, int(time.time()))
+    assert isinstance(result.pop("read_ms"), int)  # A failed read is timed too
     assert result == {"counts": None, "error": "Logins: MISP refused to list its logs: the API key needs admin rights"}
     FakeMisp(logs=lambda created: {"name": "Oops", "_status_code": 200}).install(monkeypatch)
     assert readLogins(target(), backfilledState(cursor=7), 600, int(time.time()))["counts"] is None
@@ -583,3 +585,83 @@ def test_migration_creates_and_drops_the_metric_tables(flask_cli):
     assert downgraded.returncode == 0, downgraded.stderr
     tables = flask_cli.python(listTables).stdout
     assert "metric_samples" not in tables and "metric_states" not in tables
+
+
+# --- Login read cadence -----------------------------------------------------------------------------------------------
+
+def test_slow_and_fast_again():
+    """2 s or more is slow, under 1 s fast again; in between the server keeps the state it had"""
+    from application.models.metrics import slowAfter
+    assert slowAfter(False, 2000) and slowAfter(True, 4600)
+    assert not slowAfter(True, 999) and not slowAfter(False, 380)
+    assert slowAfter(True, 1500) and not slowAfter(False, 1500)
+
+
+def test_a_slow_log_is_read_every_15_minutes(monkeypatch):
+    from application.models.metrics import LoginState, readLogins
+    now = int(time.time())
+    misp = FakeMisp(logs=lambda created: {"data": [logRow(101, "login", now - 30)]}).install(monkeypatch)
+
+    def slowState(tried_ago):
+        return LoginState(cursor=100, backfilled=True, read_at=now - tried_ago, slow=True, tried_at=now - tried_ago)
+    assert readLogins(target(), slowState(5 * 60), 60, now) == {"counts": None, "read_ms": None, "error": None}
+    assert readLogins(target(), slowState(14 * 60), 60, now)["counts"] is None
+    assert misp.calls == []
+    # Half a collection interval early is on time: collections don't start on the second
+    result = readLogins(target(), slowState(15 * 60 - 30), 60, now)
+    assert result["counts"] == {"logins": 1, "failed_logins": 0} and result["cursor"] == 101
+    assert misp.calls == [("LOGS", "25m")]  # Covers the time since the previous read
+    # Fast servers are read every collection, as are servers never timed
+    misp.calls.clear()
+    fast = LoginState(cursor=100, backfilled=True, read_at=now - 60, slow=False, tried_at=now - 60)
+    readLogins(target(), fast, 60, now)
+    readLogins(target(), LoginState(cursor=100, backfilled=True, read_at=now - 60, slow=True), 60, now)
+    assert len(misp.calls) == 2
+
+
+def test_the_regular_read_is_timed(monkeypatch):
+    import application.models.metrics as metrics
+    from application.models.metrics import LoginState, readLogins
+    now = int(time.time())
+    FakeMisp().install(monkeypatch)
+    clock = iter([10.0, 14.6])
+    monkeypatch.setattr(metrics.time, "perf_counter", lambda: next(clock))
+    assert readLogins(target(), backfilledState(cursor=1, read_at=now - 60), 60, now)["read_ms"] == 4600
+    # The first read (90 days) is not: it is bigger by design
+    assert "read_ms" not in readLogins(target(), LoginState(), 60, now)
+
+
+def test_the_read_time_sets_the_cadence(fleets):
+    from application.models.metrics import LoginState, storeCollection
+    server = fleets[1]["m1"]
+    now = int(time.time())
+    zero = {"logins": 0, "failed_logins": 0}
+
+    def store(at, read_ms, counts=None):
+        logins = {"counts": counts, "cursor": None, "read_ms": read_ms,
+                  "error": None if counts else "Logins: Request timed out"}
+        return storeCollection(server.id, {"values": {"events": 1}, "errors": [], "logins": logins}, at)
+    state = store(now, 4600, zero)
+    assert (state.logins_read_ms, state.logins_tried_at, state.logins_slow, state.logins_read_at) == \
+        (4600, now, True, now)
+    assert LoginState.of(state).slow and LoginState.of(state).tried_at == now
+    # A slow read that fails still counts as tried: it is not retried at the next collection
+    state = store(now + 900, 30000)
+    assert (state.logins_tried_at, state.logins_slow, state.logins_read_at) == (now + 900, True, now)
+    state = store(now + 1800, 1500, zero)
+    assert state.logins_slow  # Between the two limits: still slow
+    state = store(now + 2700, 380, zero)
+    assert not state.logins_slow and state.logins_read_ms == 380
+    # A collection that skipped the log leaves the timing alone
+    state = storeCollection(server.id, {"values": {"events": 1}, "errors": [],
+                                        "logins": {"counts": None, "read_ms": None, "error": None}}, now + 2760)
+    assert (state.logins_tried_at, state.logins_read_ms, state.last_error) == (now + 2700, 380, None)
+
+
+def test_the_usage_state_says_how_often_logins_are_read(fleets):
+    from application.DBModels import MetricState
+    from application.models.metricSeries import loginReading
+    assert loginReading(None, 60) == {"logins_read_ms": None, "logins_slow": False, "logins_every_s": 60}
+    slow = MetricState(server_id=fleets[1]["m1"].id, logins_read_ms=4600, logins_slow=True)
+    assert loginReading(slow, 60) == {"logins_read_ms": 4600, "logins_slow": True, "logins_every_s": 900}
+    assert loginReading(slow, 3600)["logins_every_s"] == 3600  # Collected less often than that anyway
