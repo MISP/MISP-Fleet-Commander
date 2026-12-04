@@ -1069,8 +1069,8 @@ export default {
             // Safe to run again when the plugin list or the enabled plugins arrive: previous plugin columns go first
             this.table.fields = this.table.fields.filter(field => !this.pluginFields.includes(field))
             this.pluginFields = []
-            const lastRefreshPosition = this.table.fields.indexOf('last_refresh')
             this.indexPlugins.forEach(plugin => {
+                const lastRefreshPosition = this.table.fields.findIndex(field => field.key === 'last_refresh')
                 const field = {
                     key: plugin.id,
                     label: plugin.name,
