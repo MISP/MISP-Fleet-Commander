@@ -135,7 +135,7 @@ def test_content_plan_lists_the_clusters_of_custom_galaxies():
     assert state["sharingGroups"]["items"][SG_NATO]["members"] == {ORG_ALB: {"name": "team-ALB", "extend": True}}
 
     failed = itemState(**{f"/galaxy_clusters/index/{CUSTOM}": {"error": "Timeout Exception (60s)"},
-                          "/sharing_groups/index": {"_status_code": 403, "error": "Authentication error"}})
+                          "/sharing_groups/index/limit:9999": {"_status_code": 403, "error": "Authentication error"}})
     assert failed["customGalaxies"]["items"][CUSTOM]["clusters_error"] == \
         "Could not list the galaxy clusters: Timeout Exception (60s)"
     assert failed["sharingGroups"] == {"error": "Could not list the sharing groups: Authentication error"}
@@ -304,7 +304,7 @@ def driftingItems(client, headers, theFleet, beta, alpha, misp):
     from application import redisModel
     orgs = copy.deepcopy(CONTENT_ANSWERS["/organisations/index/scope:all"])
     orgs[0]["Organisation"]["name"] = "team-ALB_4174"
-    misp.seed(beta, orgs=orgs, sgs=copy.deepcopy(CONTENT_ANSWERS["/sharing_groups/index"]["response"]))
+    misp.seed(beta, orgs=orgs, sgs=copy.deepcopy(CONTENT_ANSWERS["/sharing_groups/index/limit:9999"]["response"]))
     misp.seed(alpha, galaxies=[(CUSTOM, {"id": 118, "name": "Named Threats", "enabled": True,
                                          "clusters": {CLUSTER_1: 100}})])
     redisModel.saveServerInfo(beta.uuid, snapshotWith(content=itemState(**{

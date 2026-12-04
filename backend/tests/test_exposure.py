@@ -1,5 +1,5 @@
-"""Images and configuration need authentication, the login token carries the bare minimum, API keys are stored
-hashed, failed logins are throttled and cross-origin access is limited"""
+"""The login token carries the bare minimum, API keys are stored hashed, failed logins are throttled and
+cross-origin access is limited"""
 import sqlite3
 
 import jwt
@@ -9,45 +9,19 @@ from sqlalchemy import text
 
 @pytest.fixture()
 def owned(db, make_user):
-    """alice owns a fleet, a server and a pinned entry; bob owns nothing"""
-    from application.DBModels import Fleet, Server, PinList
+    """alice owns a fleet and a server; bob owns nothing"""
+    from application.DBModels import Fleet, Server
     alice, bob = make_user("alice@test.local"), make_user("bob@test.local")
     fleet = Fleet(name="exposure fleet", description="", user_id=alice.id, timestamp=1)
     db.session.add(fleet)
     db.session.commit()
     server = Server(name="exposure-misp", url="https://exposure.test", authkey="K" * 40, fleet_id=fleet.id, user_id=alice.id)
-    pin = PinList(model="Event", uuid="00000000-0000-0000-0000-0000000000aa", user_id=alice.id)
-    db.session.add_all([server, pin])
+    db.session.add(server)
     db.session.commit()
-    yield {"alice": alice, "bob": bob, "server": server, "pin": pin}
-    db.session.delete(pin)
+    yield {"alice": alice, "bob": bob, "server": server}
     db.session.delete(server)
     db.session.delete(fleet)
     db.session.commit()
-
-
-@pytest.fixture()
-def png(tmp_path):
-    path = tmp_path / "image.png"
-    path.write_bytes(b"\x89PNG\r\n\x1a\nfake")
-    return path
-
-
-@pytest.fixture()
-def stub_images(monkeypatch, png):
-    import application.controllers.pinLists as pinListsController
-    monkeypatch.setattr(pinListsController.AvatarGenerator, "getPath", lambda self: str(png))
-
-
-def test_images_need_authentication(owned, client, stub_images):
-    assert client.get(f"/pinlists/getAvatar/{owned['pin'].id}.png").status_code == 401
-
-
-def test_images_are_only_served_to_their_owner(owned, client, auth_headers, stub_images):
-    avatarUrl = f"/pinlists/getAvatar/{owned['pin'].id}.png"
-    alice, bob = auth_headers(owned["alice"]), auth_headers(owned["bob"])
-    assert client.get(avatarUrl, headers=alice).status_code == 200
-    assert client.get(avatarUrl, headers=bob).status_code == 404
 
 
 def test_login_token_only_identifies_the_user(app, client, make_user):

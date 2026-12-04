@@ -142,7 +142,7 @@ def test_issues_are_serializable():
         data = issue.to_dict()
         json.dumps(data)
         assert set(data) == {"id", "rule", "severity", "category", "server_id", "fleet_id", "title", "detail",
-                             "subject", "evidence", "action", "first_seen", "recheck"}
+                             "subject", "evidence", "action", "first_seen", "impact", "map", "recheck"}
 
 
 def test_issue_dict_is_a_copy_with_every_field():
@@ -560,6 +560,8 @@ def test_full_refresh_collects_registrations(monkeypatch):
         "/users/registrations": MISP_REGISTRATIONS[:2],
         "/users/statistics": {"stats": {}},
     }
+    from test_flow_config import EMPTY_FLOW_ANSWERS
+    answers = {**EMPTY_FLOW_ANSWERS, **answers}
 
     async def fakeFetcher(server, urls, timeout=300):
         return [copy.deepcopy(answers[url]) for url in urls]
@@ -574,3 +576,15 @@ def test_full_refresh_collects_registrations(monkeypatch):
     assert [r["email"] for r in stored] == ["new1@example.org", "new2@example.org"]
     assert "192.0.2.10" not in json.dumps(stored) and "Mozilla" not in json.dumps(stored)
     redisModel.deleteServerData(srv.uuid, srv.id)
+
+
+def test_one_setting_is_read_as_the_whole_map_reads_it():
+    from application.health.engine import ServerState
+    for name in ("MISP.background_jobs", "MISP.live", "MISP.redis_password", "Plugin.Not_reported"):
+        state = ServerState(server(), SNAPSHOT, None)
+        found = state.setting(name)
+        assert "final_settings" not in state.__dict__
+        assert found == state.final_settings.get(name)
+        assert state.setting(name) == found
+    assert ServerState(server(), snapshot(finalSettings="error"), None).setting("MISP.live") is None
+    assert ServerState(server(), None, None).setting("MISP.live") is None

@@ -48,7 +48,7 @@ def owned(db, make_user):
     for link in snapshot["query_result"]["connectedServers"]:
         link["Server"].pop("authkey")
     redisModel.saveServerInfo(servers["hub"].uuid, snapshot)
-    redisModel.redisClient.delete(f"server-info:{servers['fresh'].uuid}")
+    redisModel.deleteServerInfo(servers["fresh"].uuid)
     yield alice, fleet, servers
     for server in servers.values():
         redisModel.redisClient.delete(f"link-test-lock:{server.id}")
@@ -267,8 +267,9 @@ def test_task_releases_its_locks_when_the_run_fails(monkeypatch, owned, misp, em
 
 
 def test_fleet_link_test_is_faster_than_a_full_refresh(owned, misp):
-    """A link test makes fewer requests than a full refresh: no diagnostics, user, registrations, usage or
-    organisations (listed by the refresh when the fleet has other servers to compare them with)"""
+    """A link test makes fewer requests than a full refresh: no diagnostics, user, registrations, usage,
+    organisations, or the sync configuration the data flow reads (sharing groups, blocklists, roles)"""
+    import application.models.flowConfig as flowConfig
     import application.models.servers as serverModel
     hub = owned[2]["hub"]
     run([hub])
@@ -279,4 +280,4 @@ def test_fleet_link_test_is_faster_than_a_full_refresh(owned, misp):
     asyncio.run(serverModel.fetchServerInfoAsync(hub, {}))
     assert set(misp["fetched"]) - set(linkTestRequests) == {
         "/servers/serverSettings/diagnostics/light:1", "/users/view/me", "/users/registrations", "/users/statistics",
-        "/organisations/index/scope:all"}
+        "/organisations/index/scope:all"} | set(flowConfig.FIRST_ROUND_URLS)

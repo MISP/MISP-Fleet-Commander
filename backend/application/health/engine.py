@@ -5,6 +5,8 @@ stable (`{rule}:{server_id}[:{subject}]`), so acknowledgements, history or alert
 
 Rules are plain functions registered with `@rule(...)`. They receive a `ServerState` and a `Context` and yield
 `Finding`s; the engine turns findings into `Issue`s. Other modules add rules the same way, without touching the engine.
+Functions registered with `@enrich_issues` then add to the issues of a server what is known beyond it (what a broken
+link cuts off on the fleet's map).
 
 Each rule also says what to read again to recheck one of its issues on demand (`recheck`, see `RECHECKS`), so that the
 user does not wait for the next scheduled refresh after fixing something (see `models.healthRecheck`).
@@ -19,10 +21,12 @@ from application import redisModel
 
 SEVERITIES = ("critical", "warning", "info")
 SEVERITY_RANK = {severity: rank for rank, severity in enumerate(SEVERITIES)}
-CATEGORIES = ("availability", "version", "workers", "sync", "services", "config", "freshness", "users", "queries")
+CATEGORIES = ("availability", "version", "workers", "sync", "sharing_groups", "services", "config", "freshness", "users",
+              "queries")
 # What a recheck reads again: a connection test, a full refresh of the server, one sync link, one saved query on the
-# server, or the organisations of the servers an issue names
-RECHECKS = ("connection", "refresh", "link", "saved_query", "organisations")
+# server, the organisations of the servers an issue names, or a full refresh followed by the Strategic View's
+# findings of the owner's fleets (rules that read those findings)
+RECHECKS = ("connection", "refresh", "link", "saved_query", "organisations", "map")
 
 DEFAULT_WORKER_WARNING_THRESHOLD = 10
 DEFAULT_WORKER_DANGER_THRESHOLD = 100
@@ -41,6 +45,8 @@ class Finding:
     subject: Optional[str] = None
     evidence: dict = field(default_factory=dict)
     action: Optional[dict] = None
+    # Where the Strategic View shows it: `{fleet_id, link?, node?, finding?, org?}`
+    map: Optional[dict] = None
 
 
 @dataclass
@@ -57,6 +63,10 @@ class Issue:
     evidence: dict = field(default_factory=dict)
     action: Optional[dict] = None
     first_seen: Optional[int] = None
+    # What it cuts off on the fleet's map (`topology/healthView.impact`); it raises the issue in the order, never its
+    # severity
+    impact: Optional[dict] = None
+    map: Optional[dict] = None
     recheck: str = "refresh"
 
     def to_dict(self) -> dict:
@@ -73,6 +83,8 @@ class Issue:
             "evidence": plain_copy(self.evidence),
             "action": plain_copy(self.action),
             "first_seen": self.first_seen,
+            "impact": plain_copy(self.impact),
+            "map": plain_copy(self.map),
             "recheck": self.recheck,
         }
 
@@ -105,6 +117,8 @@ class Context:
     organisation_findings: dict = field(default_factory=dict)
     # Saved queries watched on each owner's servers, read on first use (see `queries.checksFor`)
     saved_queries: dict = field(default_factory=dict)
+    # What each owner's fleet maps found, read on first use (see `health/topology.viewsFor`)
+    topology_views: dict = field(default_factory=dict)
 
     @classmethod
     def for_user(cls, user, now: Optional[int] = None, latest_release: Optional[str] = None) -> "Context":
@@ -173,6 +187,17 @@ class ServerState:
             return {}
         return {entry["setting"]: entry.get("value") for entry in entries if isinstance(entry, dict) and "setting" in entry}
 
+    def setting(self, name: str):
+        """One setting's value from `finalSettings` (None when not reported), found without building `final_settings`
+        unless a rule built it already: a rule reading one setting needn't map the ~2000 a MISP reports"""
+        if "final_settings" in self.__dict__:
+            return self.final_settings.get(name)
+        entries = self.server_settings.get("finalSettings")
+        for entry in entries if isinstance(entries, list) else ():
+            if isinstance(entry, dict) and entry.get("setting") == name:
+                return entry.get("value")
+        return None
+
 
 def section_error(value) -> Optional[str]:
     """Why a snapshot section holds no usable data (a fetch error or an HTTP error answer), or None"""
@@ -205,6 +230,7 @@ class Rule:
 
 
 RULES: List[Rule] = []
+ENRICHERS: List[Callable[[List["Issue"], ServerState, Context], None]] = []
 
 
 def rule(name: str, category: str, requires_reachable: bool = True, recheck: Recheck = "refresh"):
@@ -224,6 +250,12 @@ def rule(name: str, category: str, requires_reachable: bool = True, recheck: Rec
                           recheck=recheck))
         return fn
     return decorator
+
+
+def enrich_issues(fn):
+    """Register a function that adds to a server's issues (in place) once its rules have run"""
+    ENRICHERS.append(fn)
+    return fn
 
 
 def issue_id(rule_name: str, server_id: int, subject: Optional[str] = None) -> str:
@@ -254,6 +286,7 @@ def _runRules(rules: Iterable[Rule], state: ServerState, ctx: Context) -> List[I
                 subject=subject,
                 evidence=finding.evidence,
                 action=finding.action,
+                map=finding.map,
                 recheck=registered.recheck_of(subject),
             ))
     return issues
@@ -270,6 +303,11 @@ def evaluate_state(state: ServerState, ctx: Context) -> List[Issue]:
     issues = _runRules([registered for registered in RULES if not registered.requires_reachable], state, ctx)
     if not any(is_blocking(issue) for issue in issues):
         issues += _runRules([registered for registered in RULES if registered.requires_reachable], state, ctx)
+    for enrich in ENRICHERS:
+        try:
+            enrich(issues, state, ctx)
+        except Exception as e:  # Nothing it adds is worth losing the issues for
+            print(f"Health enricher `{enrich.__name__}` failed on server {state.server.id}: {e}")
     return sort_issues(issues)
 
 
@@ -282,9 +320,10 @@ def blocking_issue(state: ServerState, ctx: Context) -> Optional[Issue]:
 
 def evaluate_server(server, ctx: Context, snapshot: Optional[dict] = None, status: Optional[dict] = None,
                     track_first_seen: bool = True) -> List[Issue]:
-    """Issues of one server. Its snapshot and connection test are read from Redis unless given"""
+    """Issues of one server. Its snapshot (the slim copy: rules read no more) and connection test are read from Redis
+    unless given"""
     if snapshot is None:
-        snapshot = redisModel.getServerInfo(server.uuid)
+        snapshot = redisModel.getServerInfoSlim(server.uuid)
     if status is None:
         status = redisModel.getServerStatus(server.uuid)
     issues = evaluate_state(ServerState(server, snapshot, status), ctx)
@@ -300,11 +339,19 @@ def evaluate_servers(servers: Iterable, ctx: Context) -> List[Issue]:
     return sort_issues(issues)
 
 
+def impact_weight(issue: Issue) -> tuple:
+    """How much an issue cuts off: servers, then the servers they no longer get events from"""
+    impact = issue.impact or {}
+    return len(impact.get("targets") or ()), len(impact.get("sources") or ())
+
+
 def sort_issues(issues: List[Issue]) -> List[Issue]:
-    """Most severe first, then oldest first"""
-    return sorted(issues, key=lambda issue: (SEVERITY_RANK[issue.severity],
-                                             issue.first_seen if issue.first_seen is not None else float("inf"),
-                                             issue.server_id, issue.id))
+    """Most severe first; in one severity, what cuts the most off first; then oldest first"""
+    def order(issue):
+        targets, sources = impact_weight(issue)
+        return (SEVERITY_RANK[issue.severity], -targets, -sources,
+                issue.first_seen if issue.first_seen is not None else float("inf"), issue.server_id, issue.id)
+    return sorted(issues, key=order)
 
 
 def worst_severity(issues: Iterable[Issue]) -> Optional[str]:
@@ -315,9 +362,25 @@ def worst_severity(issues: Iterable[Issue]) -> Optional[str]:
 def attach_first_seen(server_id: int, issues: List[Issue], now: int) -> None:
     """Record when each current issue appeared and forget the ones that cleared, so that an issue that clears and
     comes back starts a new "since"."""
-    firstSeen = redisModel.syncHealthFirstSeen(server_id, [issue.id for issue in issues], now)
-    for issue in issues:
-        issue.first_seen = firstSeen.get(issue.id, now)
+    attach_first_seen_many({server_id: issues}, now)
+
+
+def attach_first_seen_many(issues_by_server: dict, now: int) -> None:
+    """`attach_first_seen` for several servers (server ID → its issues) in two round trips to Redis"""
+    firstSeen = redisModel.syncHealthFirstSeenMany(
+        {server_id: [issue.id for issue in issues] for server_id, issues in issues_by_server.items()}, now)
+    for server_id, issues in issues_by_server.items():
+        for issue in issues:
+            issue.first_seen = firstSeen[server_id].get(issue.id, now)
+
+
+def evaluate_many(entries: Iterable, ctx: "Context") -> dict:
+    """Issues of several servers, given as `(server, snapshot, status)`: server ID → its issues, most severe first.
+    First-seen tracking for all of them in two round trips to Redis, not two per server"""
+    found = {server.id: evaluate_server(server, ctx, snapshot=snapshot, status=status, track_first_seen=False)
+             for server, snapshot, status in entries}
+    attach_first_seen_many(found, ctx.now)
+    return {server_id: sort_issues(issues) for server_id, issues in found.items()}
 
 
 _rulesLoaded = False
@@ -330,4 +393,5 @@ def ensure_rules_loaded():
         import application.health.drift  # noqa: F401  (baseline drift)
         import application.health.organisations  # noqa: F401  (organisations across a fleet)
         import application.health.queries  # noqa: F401  (saved queries)
+        import application.health.topology  # noqa: F401  (what the fleet maps find)
         _rulesLoaded = True

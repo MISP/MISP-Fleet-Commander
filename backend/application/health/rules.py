@@ -167,7 +167,7 @@ def outdated(state, ctx):
 
 @rule("background_jobs_disabled", "workers")
 def backgroundJobsDisabled(state, ctx):
-    if state.final_settings.get("MISP.background_jobs") is False:
+    if state.setting("MISP.background_jobs") is False:
         yield Finding("critical", "Background jobs disabled", "MISP.background_jobs is off: jobs run in the web "
                       "requests and scheduled tasks do not run.", action=openTab("diagnostic"))
 
@@ -181,7 +181,7 @@ def queueCounts(queue):
 
 def workerQueues(state):
     """The worker queues to check, or None when the snapshot has no worker data or background jobs are off"""
-    if state.final_settings.get("MISP.background_jobs") is False:
+    if state.setting("MISP.background_jobs") is False:
         return None
     workers = state.server_settings.get("workers")
     return workers if isinstance(workers, dict) else None
@@ -280,6 +280,14 @@ def modules(state, ctx):
                       evidence={"module": name, "status": status}, action=openTab("diagnostic"))
 
 
+def linkOnMap(server, remoteId):
+    """The link on its fleet's Strategic View (`vid`: the Connections page's ID of a link)"""
+    fleetId = getattr(server, "fleet_id", None)
+    if fleetId is None or remoteId is None:
+        return None
+    return {"fleet_id": fleetId, "link": f"{server.id}-{remoteId}"}
+
+
 @rule("sync_link", "sync", recheck="link")
 def syncLink(state, ctx):
     """One issue per sync link that is not `ok` (see `health/links.py`). A link that is configured but not used is
@@ -305,7 +313,7 @@ def syncLink(state, ctx):
         yield Finding(severity, title, detail, subject=remote.get("id"),
                       evidence={"remote_id": remote.get("id"), "remote_name": remote.get("name"),
                                 "remote_url": remote.get("url"), **health},
-                      action=openTab("connections"))
+                      action=openTab("connections"), map=linkOnMap(state.server, remote.get("id")))
 
 
 @rule("pending_registrations", "users")

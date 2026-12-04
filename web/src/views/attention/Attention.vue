@@ -343,7 +343,7 @@ import moment from "moment"
 import { websocketMixin } from "@/helpers/websocketMixin"
 import serversApi from "@/api/servers"
 import { SEVERITIES, CATEGORIES, severityRank, worstSeverity, compareIssues } from "@/store/modules/health"
-import { SEVERITY_META, CATEGORY_LABELS, RULE_LABELS, countsText, titlesText } from "./healthLabels"
+import { SEVERITY_META, CATEGORY_LABELS, RULE_LABELS, countsText, titlesText, mapRoute } from "./healthLabels"
 import IssueRow from "./IssueRow.vue"
 import AckModal from "./AckModal.vue"
 
@@ -696,6 +696,11 @@ export default {
             }
             if (action.kind === "open_saved_query") {
                 this.$router.push({ name: "query.saved.view", params: { saved_id: String(action.saved_query_id) } }).catch(() => {})
+                return
+            }
+            const onMap = action.kind === "open_map" ? mapRoute(issue.map || action) : null
+            if (onMap) {
+                this.$router.push(onMap).catch(() => {})
                 return
             }
             this.openServer(issue.server_id)

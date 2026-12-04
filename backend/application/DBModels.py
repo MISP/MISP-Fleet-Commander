@@ -70,9 +70,9 @@ class User(BaseModel):
     # Not delete-orphan: a fleet's baseline has no user, and would count as an orphan of this relationship
     saved_baselines = db.relationship("Baseline", uselist=True, back_populates="user", cascade="all")
     saved_queries = db.relationship("SavedQuery", uselist=True, back_populates="user", cascade="all, delete-orphan")
-    # Deleting a user deletes what they own: their fleets with their servers (and what is kept about those), their
-    # pin lists (`pinlists`, below). Their jobs stay, without user, as the record of what was done.
-    # Not delete-orphan: fleets, servers and pin lists are created from their owner's id, not added to these lists
+    # Deleting a user deletes what they own: their fleets with their servers (and what is kept about those). Their
+    # jobs stay, without user, as the record of what was done.
+    # Not delete-orphan: fleets and servers are created from their owner's id, not added to these lists
     fleets = db.relationship("Fleet", uselist=True, cascade="all")
 
     # What logging in and checking credentials read
@@ -329,47 +329,6 @@ class Fleet(BaseModel):
         self._watched_timestamp = ts
 
 
-class PinList(BaseModel):
-    __tablename__ = 'pin_lists'
-    id = db.Column(db.Integer,
-                   primary_key=True)
-    model = db.Column(db.String(120),
-                     nullable=False,
-                     index=True)
-    uuid = db.Column(db.String(36),
-                            nullable=False,
-                            default='')
-    user_id = db.Column(db.Integer,
-                        db.ForeignKey('users.id'),
-                        nullable=False,
-                        index=True)
-
-    user = db.relationship('User',
-        backref=db.backref('pinlists', lazy='joined', cascade='all'))
-    pinlist_entries = db.relationship("PinListEntry", back_populates="pinlist", cascade="all, delete-orphan")
-    # pinlist_entries = db.relationship("PinListEntry", cascade="all, delete-orphan")
-
-
-class PinListEntry(BaseModel):
-    __tablename__ = 'pin_list_entries'
-    id = db.Column(db.Integer,
-                   primary_key=True)
-    pinlist_id = db.Column(db.Integer,
-                   db.ForeignKey('pin_lists.id'),
-                   nullable=False,
-                   index=True)
-    server_id = db.Column(db.Integer,
-                   db.ForeignKey('servers.id'),
-                   nullable=False,
-                   index=True)
-    data = db.Column(db.JSON,
-                     nullable=False,
-                     default='{}')
-
-    pinlist = db.relationship('PinList', back_populates="pinlist_entries")
-        # backref=db.backref('pinlist_entries', lazy='joined', cascade="all, delete-orphan"))
-
-
 class HealthAck(BaseModel):
     """A user acknowledging a health issue: it is hidden until `until` passes, if set, or until it clears.
     `issue_first_seen` identifies the occurrence that was acknowledged: when the issue clears and comes back, it gets
@@ -401,7 +360,8 @@ class HealthAck(BaseModel):
 
 
 JOB_KINDS = ('plugin_action', 'plugin_quick_action', 'rest_query', 'baseline_remediation', 'server_management',
-             'edit_connection', 'organisation_copy', 'sharing_group_copy', 'mispql_query')
+             'edit_connection', 'organisation_copy', 'sharing_group_copy', 'mispql_query', 'event_trace',
+             'sync_link')
 JOB_STATUSES = ('queued', 'running', 'done', 'partial', 'failed', 'cancelled')
 # `pending` until the server's unit is over; the others are final
 JOB_RESULT_STATUSES = ('pending', 'ok', 'error', 'skipped', 'cancelled')
@@ -805,6 +765,32 @@ class UsageWidget(BaseModel):
                f"saved_query_id={self.saved_query_id!r})"
 
 
+class FleetLayoutPosition(BaseModel):
+    """Where a node sits on a fleet's Strategic View, as its owner left it. `node_key` names the node like the
+    topology does: `server:<id>` for a server of the viewer, the instance UUID or URL of a remote MISP, an
+    organisation syncing through a sync user"""
+    __tablename__ = 'fleet_layout_positions'
+    __table_args__ = (UniqueConstraint('fleet_id', 'node_key', name='uq_fleet_layout_positions_fleet_node'),)
+
+    id = db.Column(db.Integer,
+                   primary_key=True)
+    fleet_id = db.Column(db.Integer,
+                         db.ForeignKey('fleets.id', ondelete='CASCADE'),
+                         nullable=False,
+                         index=True)
+    node_key = db.Column(db.String(255),
+                         nullable=False)
+    x = db.Column(db.Float,
+                  nullable=False)
+    y = db.Column(db.Float,
+                  nullable=False)
+    updated = db.Column(db.Integer,
+                        nullable=False)
+
+    def __repr__(self):
+        return f"<FleetLayoutPosition>(fleet_id={self.fleet_id!r}, node_key={self.node_key!r})"
+
+
 METRIC_TIERS = ('raw', 'hour', 'day')
 
 
@@ -904,6 +890,43 @@ def forgetDeletedQueryHistory(mapper, connection, saved):
 @event.listens_for(Fleet, 'after_delete')
 def forgetDeletedFleetWidgets(mapper, connection, fleet):
     connection.execute(UsageWidget.__table__.delete().where(UsageWidget.__table__.c.fleet_id == fleet.id))
+
+
+@event.listens_for(Fleet, 'after_delete')
+def forgetDeletedFleetLayout(mapper, connection, fleet):
+    connection.execute(FleetLayoutPosition.__table__.delete()
+                       .where(FleetLayoutPosition.__table__.c.fleet_id == fleet.id))
+
+
+@event.listens_for(Server, 'after_insert')
+@event.listens_for(Server, 'after_update')
+@event.listens_for(Server, 'after_delete')
+def serverChangesTopology(mapper, connection, server):
+    """A server added, renamed, moved to another fleet or deleted changes the Strategic View of its owner (both
+    fleets for a move)"""
+    from sqlalchemy import inspect
+    from application.models import topology as topologyModel
+    fleetIds = {server.fleet_id} | set(inspect(server).attrs.fleet_id.history.deleted or ())
+    for fleetId in fleetIds:
+        topologyModel.changedSafely(server.user_id, fleetId)
+
+
+@event.listens_for(Fleet, 'after_delete')
+def forgetDeletedFleetHealthView(mapper, connection, fleet):
+    """What its findings meant for health issues"""
+    from application import redisModel
+    try:
+        redisModel.deleteTopologyHealth(fleet.id)
+    except Exception as e:
+        print(f'Could not forget the health view of fleet {fleet.id}: {e}')
+
+
+@event.listens_for(Fleet, 'after_update')
+@event.listens_for(Fleet, 'after_delete')
+def fleetChangesTopology(mapper, connection, fleet):
+    """Fleet names show on the maps of the owner's other fleets"""
+    from application.models import topology as topologyModel
+    topologyModel.changedSafely(fleet.user_id, None)
 
 
 @event.listens_for(Fleet, 'after_delete')

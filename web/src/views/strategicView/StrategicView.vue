@@ -1,305 +1,745 @@
 <template>
 <Layout name="LayoutStretch" class="position-relative h-100">
-    <div>
-        <div class="network-toolbar position-absolute d-flex flex-column px-3 py-1 bg-light shadow-sm">
+    <div class="sv-page">
+        <section class="sv-canvas" aria-label="Data-flow map">
+            <FleetMap
+                v-if="topology && layoutLoaded && hasServers"
+                ref="map"
+                :key="mapKey"
+                :topology="topology"
+                :positions="savedPositions"
+                :selected-id="selectedId"
+                :focus="mapFocus"
+                :overlay="connectOverlay || flowView || traceView || boundaryView || orgView"
+                :hull-label="hullLabel"
+                :insets="insets"
+                :connecting="connect.mode"
+                :connect-ends="connectEnds"
+                @select="selectFromMap"
+                @positions="queuePositions"
+                @ready="onMapReady"
+                @connect="onMapConnect"
+                @connect-escape="escapeConnect"
+            ></FleetMap>
 
-            <b-button v-show="!showSidebar" variant="link" v-b-toggle.sidebar-network size="sm" class="ml-auto text-nowrap text-decoration-none">
-                <i class="fa-solid fa-table-columns"></i> Show Sidebar
-            </b-button>
-        </div>
-        <div ref="networkContainer" class="w-100 h-100 network-container">
-            <svg ref="networkSVG"></svg>
-        </div>
-
-        <b-sidebar
-            id="sidebar-network"
-            v-model="showSidebar"
-            body-class="px-2 py-1"
-            shadow="lg"
-            right
-            width="400px"
-            no-header
-        >
-            <b-button variant="link" v-b-toggle.sidebar-network size="xs" class="ml-auto position-absolute text-decoration-none px-2 py-1" style="box-shadow: 0 0.1rem 0.35rem rgba(0, 0, 0, 0.175); right: 0.25em;"
-                @click="$event.target.blur()"
-            >
-                <i class="fa-solid fa-close"></i> Hide Sidebar
-            </b-button>
-            <div class="d-flex flex-column pt-4" style="row-gap: 1em; overflow-x: hidden; height: calc(100% - 1.5rem)">
-                <transition name="slide-fade" mode="out-in">
-                    <TheNodeInfoCard
-                        v-if="selectedNodeID && Number.isInteger(selectedNodeID)"
-                        :server_id="selectedNodeID"
-                    ></TheNodeInfoCard>
-        
-                    <TheLinkInfoCard
-                        v-if="selectedLinkID"
-                        :link_id="selectedLinkID"
-                        :link="selectedLink"
-                        class=""
-                    ></TheLinkInfoCard>
-                </transition>
-    
-                <ThePinCard
-                    :open.sync="pinCard.show"
-                    @showPinnedContentOnNodes="showPinnedContentOnNodes"
-                    class="mt-auto"
-                    style="max-height: 50%;"
-                ></ThePinCard>
+            <div v-if="loading && !topology" class="sv-state" role="status">
+                <i class="fas fa-circle-notch fa-spin mr-2" aria-hidden="true"></i>Loading the map…
             </div>
-        </b-sidebar>
-
-        <div
-            class="network-action-bar position-absolute border py-1 px-2 bg-white shadow"
-            :style="actionBarPosition"
-        >
-            <div class="action-group" role="group" aria-label="Refresh">
-                <b-button
-                    variant="primary"
-                    class="ml-auto"
-                    size="sm"
-                    title="Quick refresh: check that each server answers"
-                    aria-label="Quick refresh"
-                    @click="fleetStatusRefresh()"
-                >
-                    <i class="fas fa-redo-alt"></i>
-                </b-button>
-                <b-button
-                    :variant="linkTestInProgress ? 'dark' : 'primary'"
-                    :disabled="linkTestInProgress || serverCount === 0"
-                    size="sm"
-                    class="text-nowrap"
-                    title="Test every sync link of the fleet, without a full refresh"
-                    @click="fleetLinkTest()"
-                >
-                    <span v-if="linkTestInProgress">
-                        <i class="fas fa-circle-notch fa-spin"></i>
-                        Testing links<span v-if="linkTestRunning > 1"> ({{ linkTestRunning }} servers)</span>
-                    </span>
-                    <span v-else>
-                        <i class="fas fa-link"></i>
-                        Test links
-                    </span>
-                </b-button>
-                <b-button
-                    :variant="getRefreshEnqueued ? 'dark' : 'primary'"
-                    :disabled="getRefreshEnqueued"
-                    size="sm"
-                    title="Enqueue full refresh"
-                    href="#"
-                    @click="fleetRefresh()"
-                >
-                    <span v-if="getRefreshEnqueued">
-                        <i class="fas fa-sync-alt fa-spin"></i>
-                        Refresh in progress
-                    </span>
-                    <span v-else>
-                        <i class="fas fa-sync-alt"></i>
-                        Full refresh
-                    </span>
-                </b-button>
+            <div v-else-if="loadError && !topology" class="sv-state sv-state-error" role="alert">
+                <div class="sv-state-title">The map could not be loaded</div>
+                <div class="sv-state-text">{{ loadError }}</div>
+                <b-button size="sm" variant="outline-secondary" class="mt-2" @click="load()">Try again</b-button>
             </div>
-            <div class="action-group action-group-view" role="group" aria-label="View">
-                <NetworkNodeSearch :nodes="searchableNodes" @select="locateNode"></NetworkNodeSearch>
-                <b-form-checkbox
-                    v-model="problemsOnly"
-                    switch
-                    class="problems-switch text-nowrap"
-                    title="Dim the healthy links and servers"
-                >
-                    Problems only
+            <div v-else-if="topology && !hasServers" class="sv-state">
+                <div class="sv-state-title">This fleet has no servers yet</div>
+                <div class="sv-state-text">Add servers to the fleet: the map shows how data flows between them.</div>
+                <b-button size="sm" variant="primary" class="mt-2" :to="{ name: 'fleet.view' }">Go to the servers</b-button>
+            </div>
+
+            <div class="sv-bar">
+                <div class="sv-lenses" role="tablist" aria-label="Lens">
+                    <button
+                        v-for="entry in lenses"
+                        :key="entry.value"
+                        type="button"
+                        :class="['sv-lens', { active: lens === entry.value }]"
+                        role="tab"
+                        :aria-selected="lens === entry.value ? 'true' : 'false'"
+                        :title="entry.title"
+                        @click="setLens(entry.value)"
+                    >
+                        <i :class="entry.icon" aria-hidden="true"></i> {{ entry.label }}
+                    </button>
+                </div>
+                <div class="sv-bar-right">
+                    <div class="sv-search" @keydown.down.prevent="moveSearch(1)" @keydown.up.prevent="moveSearch(-1)">
+                        <i class="fas fa-search sv-search-icon" aria-hidden="true"></i>
+                        <input
+                            ref="searchInput"
+                            v-model="searchQuery"
+                            type="search"
+                            class="form-control form-control-sm"
+                            placeholder="Find a server…"
+                            aria-label="Find a server on the map"
+                            :disabled="!mapReady"
+                            @keydown.enter.prevent="pickSearch(searchIndex)"
+                            @keydown.esc.stop="searchQuery = ''"
+                            @blur="closeSearchSoon"
+                            @focus="searchOpen = true"
+                        >
+                        <ul v-if="searchOpen && searchResults.length" class="sv-search-results" role="listbox">
+                            <li
+                                v-for="(node, i) in searchResults"
+                                :key="node.key"
+                                role="option"
+                                :aria-selected="i === searchIndex"
+                                :class="{ active: i === searchIndex }"
+                                @mousedown.prevent="pickSearch(i)"
+                                @mouseenter="searchIndex = i"
+                            >
+                                <span class="sv-search-label">{{ node.label }}</span>
+                                <span class="sv-search-kind">{{ kindLabel(node) }}</span>
+                            </li>
+                        </ul>
+                        <div v-else-if="searchOpen && searchQuery.trim()" class="sv-search-results sv-search-none">No server matches</div>
+                    </div>
+                    <b-button
+                        size="sm"
+                        :variant="connect.mode ? 'primary' : 'outline-primary'"
+                        :pressed="connect.mode"
+                        :disabled="!mapReady || connectRunning"
+                        class="text-nowrap"
+                        title="Set up sync between two servers you manage: draw the link on the map"
+                        @click="toggleConnectMode"
+                    >
+                        <i class="fas fa-plug mr-1" aria-hidden="true"></i>Connect servers
+                    </b-button>
+                    <b-button
+                        size="sm"
+                        :variant="linkTestInProgress ? 'secondary' : 'primary'"
+                        :disabled="linkTestInProgress || !hasServers"
+                        class="text-nowrap"
+                        title="Test every sync link of the fleet's servers"
+                        @click="fleetLinkTest"
+                    >
+                        <span v-if="linkTestInProgress"><i class="fas fa-circle-notch fa-spin mr-1" aria-hidden="true"></i>Testing links<span v-if="linkTestRunning > 1"> ({{ linkTestRunning }})</span></span>
+                        <span v-else><i class="fas fa-link mr-1" aria-hidden="true"></i>Test all links</span>
+                    </b-button>
+                    <b-button
+                        size="sm"
+                        variant="outline-secondary"
+                        class="text-nowrap"
+                        :disabled="!mapReady"
+                        title="Lay the whole map out again (replaces the saved positions)"
+                        @click="rearrange"
+                    >
+                        <i class="fas fa-magic mr-1" aria-hidden="true"></i>Re-arrange
+                    </b-button>
+                </div>
+            </div>
+
+            <transition name="sv-hint-fade">
+                <div v-if="mapReady && connectHint" class="sv-hint" role="status">
+                    <i class="fas fa-plug sv-hint-icon" aria-hidden="true"></i>
+                    <span>{{ connectHint }}</span>
+                    <kbd>Esc</kbd>
+                    <button v-if="connect.mode" type="button" class="sv-hint-stop" @click="stopConnectMode">Stop</button>
+                </div>
+            </transition>
+
+            <div v-if="mapReady" class="sv-zoom" role="group" aria-label="Zoom">
+                <button type="button" title="Zoom in" aria-label="Zoom in" @click="$refs.map.zoomBy(1.3)"><i class="fas fa-plus" aria-hidden="true"></i></button>
+                <button type="button" title="Zoom out" aria-label="Zoom out" @click="$refs.map.zoomBy(1 / 1.3)"><i class="fas fa-minus" aria-hidden="true"></i></button>
+                <button type="button" title="Fit the map" aria-label="Fit the map" @click="$refs.map.fit(true)"><i class="fas fa-expand" aria-hidden="true"></i></button>
+            </div>
+
+            <MapLegend v-if="mapReady" class="sv-legend" :lens="legendLens"></MapLegend>
+        </section>
+
+        <aside class="sv-column" aria-label="Details">
+            <header class="sv-column-head">
+                <div class="sv-column-title">
+                    <span class="sv-fleet-name">{{ selectedFleet ? selectedFleet.name : "" }}</span>
+                    <span :class="['sv-live', wsConnected ? 'on' : 'off']" :title="wsConnected ? 'The map updates by itself' : 'Not connected: reload to see changes'">
+                        <span class="sv-live-dot" aria-hidden="true"></span>{{ wsConnected ? "live" : "offline" }}
+                    </span>
+                </div>
+                <div class="sv-column-sub">
+                    <span v-if="latestSnapshot">Stored data, latest refresh <span :title="latestSnapshotTitle">{{ latestSnapshotAgo }}</span></span>
+                    <span v-else-if="topology">No server data stored yet</span>
                     <span
-                        v-if="problemsOnly"
-                        :class="['problems-count', problemFocus.links.size > 0 ? 'has-problems' : '']"
-                    >{{ problemFocus.links.size }}</span>
-                </b-form-checkbox>
-            </div>
-            <div v-if="problemsOnly && graphReady && problemFocus.links.size === 0 && problemFocus.nodes.size === 0" class="problems-none" role="status">
-                <i class="fas fa-check" aria-hidden="true"></i> No broken or degraded link, no server with issues
-            </div>
-        </div>
-
-        <NetworkLegend class="network-legend-position position-absolute"></NetworkLegend>
+                        v-if="reloading || mapPending"
+                        class="sv-reloading"
+                        :title="mapPending ? 'Recent changes are being worked in: the map updates in a moment' : ''"
+                    ><i class="fas fa-circle-notch fa-spin" aria-hidden="true"></i> updating</span>
+                </div>
+            </header>
+            <transition :name="columnTransition" mode="out-in">
+                <div v-if="!topology && loading" key="loading" class="sv-column-body" role="status" aria-label="Loading">
+                    <div class="sv-skeleton" aria-hidden="true">
+                        <span class="w-40"></span>
+                        <span class="w-90"></span>
+                        <span class="w-70"></span>
+                        <span class="sv-skeleton-block"></span>
+                        <span class="w-50"></span>
+                        <span class="w-80"></span>
+                        <span class="w-60"></span>
+                    </div>
+                </div>
+                <div v-else-if="topology && !hasServers" key="empty" class="sv-column-body">
+                    <p class="sv-column-note">No servers in this fleet yet. Once it has some, this column sums up how data flows between them, what crosses the edge of what you manage, and what doesn't get through.</p>
+                </div>
+                <div v-else-if="connect.open" key="connect" class="sv-column-body">
+                    <button v-if="!connectRunning" type="button" class="sv-back" @click="closeConnect">
+                        <i class="fas fa-arrow-left" aria-hidden="true"></i> {{ backLabel }}
+                        <kbd class="sv-back-key">Esc</kbd>
+                    </button>
+                    <ConnectPanel
+                        ref="connectPanel"
+                        :topology="topology"
+                        :index="index"
+                        :ends="connectEnds"
+                        :form="connect.form"
+                        :plan="connect.plan"
+                        :planning="connect.planning"
+                        :plan-error="connect.planError"
+                        :starting="connect.starting"
+                        :start-error="connect.startError"
+                        :job="connectJob"
+                        :phase="connectPhase"
+                        @change="setConnectForm"
+                        @start="startSetup"
+                        @close="closeConnect"
+                        @again="openConnect(connect.form.source, connect.form.target)"
+                        @undo="askUndo"
+                        @open-link="openSetupLink"
+                        @open-mechanism="openAlreadyLinked"
+                        @show-organisation="showOrganisation"
+                        @locate="locate"
+                    ></ConnectPanel>
+                </div>
+                <div v-else-if="!selectedId && lens === 'flow'" key="flow" ref="overviewScroll" class="sv-column-body" @scroll.passive="overviewScroll = $event.target.scrollTop">
+                    <div v-if="topology" class="sv-flow-kinds" role="radiogroup" aria-label="What to trace">
+                        <button
+                            v-for="kind in flowKinds"
+                            :key="kind.value"
+                            type="button"
+                            role="radio"
+                            :aria-checked="flowKind === kind.value ? 'true' : 'false'"
+                            :class="['sv-flow-kind', { active: flowKind === kind.value }]"
+                            :title="kind.title"
+                            @click="setFlowKind(kind.value)"
+                        ><i :class="kind.icon" aria-hidden="true"></i> {{ kind.label }}</button>
+                    </div>
+                    <template v-if="topology && flowKind === 'real'">
+                        <TraceForm
+                            :job="traceJob"
+                            :starting="traceStarting"
+                            :cancelling="traceCancelling"
+                            :error="traceError"
+                            @trace="startTrace"
+                            @cancel="cancelTrace"
+                            @open="openTrace"
+                        ></TraceForm>
+                        <TraceResult
+                            v-if="traceView"
+                            :topology="topology"
+                            :view="traceView"
+                            :answers="traceAnswers"
+                            :origin="traceOrigin"
+                            :job="traceJob"
+                            :predicting="tracePredicting"
+                            :prediction-error="tracePredictionError"
+                            @select="selectFromPanel"
+                            @pick-origin="pickTraceOrigin"
+                            @switch-fleet="switchFleet"
+                        ></TraceResult>
+                    </template>
+                    <template v-else-if="topology && flowQuery">
+                        <FlowForm
+                            :topology="topology"
+                            :query="flowQuery"
+                            :loading="flowLoading"
+                            :error="flowError"
+                            @change="setFlowQuery"
+                        ></FlowForm>
+                        <FlowResult
+                            v-if="flowView"
+                            :topology="topology"
+                            :view="flowView"
+                            :query="flowQuery"
+                            :loading="flowLoading"
+                            @select="selectFromPanel"
+                            @switch-fleet="switchFleet"
+                            @mode="setFlowMode"
+                        ></FlowResult>
+                    </template>
+                    <p v-else-if="topology" class="sv-column-note">The fleet has no server to trace an event from.</p>
+                </div>
+                <div v-else-if="!selectedId && lens === 'boundary'" key="boundary" ref="overviewScroll" class="sv-column-body" @scroll.passive="overviewScroll = $event.target.scrollTop">
+                    <BoundarySummary
+                        v-if="topology"
+                        :topology="topology"
+                        :view="boundaryView"
+                        :filter="boundaryFilter"
+                        :loading="boundaryLoading"
+                        :error="boundaryError"
+                        @filter="setBoundaryFilter"
+                        @select="selectFromPanel"
+                        @switch-fleet="switchFleet"
+                    ></BoundarySummary>
+                </div>
+                <div
+                    v-else-if="!selectedId && lens === 'organisations'"
+                    :key="orgView && orgView.picked ? 'org-conflict' : 'organisations'"
+                    ref="overviewScroll"
+                    class="sv-column-body"
+                    @scroll.passive="overviewScroll = $event.target.scrollTop"
+                >
+                    <OrgConflict
+                        v-if="topology && orgView && orgView.picked"
+                        :key="orgView.picked.id"
+                        :topology="topology"
+                        :conflict="orgView.picked"
+                        @pick="pickConflict"
+                        @select="selectFromPanel"
+                    ></OrgConflict>
+                    <OrgSummary
+                        v-else-if="topology"
+                        :topology="topology"
+                        :view="orgView"
+                        :filter="orgFilter"
+                        :loading="orgLoading"
+                        :error="orgError"
+                        @filter="setOrgFilter"
+                        @pick="pickConflict"
+                        @select="selectFromPanel"
+                    ></OrgSummary>
+                </div>
+                <div v-else-if="!selectedId" key="overview" ref="overviewScroll" class="sv-column-body" @scroll.passive="overviewScroll = $event.target.scrollTop">
+                    <template v-if="topology">
+                        <OverviewSection :topology="topology"></OverviewSection>
+                        <FindingsSection :topology="topology" :active-id="findingId" @focus="focusFinding" @trace="traceQuery"></FindingsSection>
+                    </template>
+                </div>
+                <div v-else key="selection" class="sv-column-body">
+                    <button type="button" class="sv-back" @click="clearSelection">
+                        <i class="fas fa-arrow-left" aria-hidden="true"></i> {{ backLabel }}
+                        <kbd class="sv-back-key">Esc</kbd>
+                    </button>
+                    <BoundarySelection
+                        v-if="lens === 'boundary' && boundaryView"
+                        :key="`boundary:${selectedId}`"
+                        :topology="topology"
+                        :view="boundaryView"
+                        :selected-id="selectedId"
+                        @select="selectFromPanel"
+                        @trace="traceFrom"
+                    ></BoundarySelection>
+                    <OrgSelection
+                        v-if="lens === 'organisations' && orgView"
+                        :key="`org:${selectedId}`"
+                        :topology="topology"
+                        :view="orgView"
+                        :selected-id="selectedId"
+                        @pick="pickConflict"
+                        @select="selectFromPanel"
+                    ></OrgSelection>
+                    <TraceSelection
+                        v-if="traceView && selectedNode"
+                        :key="`trace:${selectedId}`"
+                        :topology="topology"
+                        :view="traceView"
+                        :selected-id="selectedId"
+                        @select="selectFromPanel"
+                    ></TraceSelection>
+                    <FlowSelection
+                        v-if="traceView && traceView.flow && selectedEdge"
+                        :key="`trace-flow:${selectedId}`"
+                        :topology="topology"
+                        :view="traceView.flow"
+                        :result="traceHealth"
+                        :query="traceFlowQuery"
+                        :selected-id="selectedId"
+                        @select="selectFromPanel"
+                    ></FlowSelection>
+                    <FlowSelection
+                        v-if="lens === 'flow' && flowView"
+                        :key="`flow:${selectedId}`"
+                        :topology="topology"
+                        :view="flowView"
+                        :result="flowResult"
+                        :query="flowQuery"
+                        :selected-id="selectedId"
+                        @select="selectFromPanel"
+                    ></FlowSelection>
+                    <LinkPanel
+                        v-if="selectedEdge"
+                        :key="selectedId"
+                        :topology="topology"
+                        :edge-id="selectedId"
+                        :focus-mechanism="focusMechanism"
+                        :highlighted-findings="impactFindings"
+                        @select="selectFromPanel"
+                        @locate="locate"
+                        @highlight="highlightImpact"
+                        @remove="askRemove"
+                    ></LinkPanel>
+                    <NodePanel
+                        v-else-if="selectedNode"
+                        :key="selectedId"
+                        :topology="topology"
+                        :node-key="selectedId"
+                        :traceable="lens !== 'flow' || flowKind === 'real' || !flowQuery || flowQuery.source !== selectedId"
+                        :highlighted-findings="impactFindings"
+                        @select="selectFromPanel"
+                        @locate="locate"
+                        @highlight="highlightImpact"
+                        @switch-fleet="switchFleet"
+                        @trace="traceFrom"
+                        @connect="connectFrom"
+                    ></NodePanel>
+                </div>
+            </transition>
+        </aside>
+        <!-- Inside the page's root: Layout renders its slot's first element only -->
+        <RemoveLinkModal v-if="index" :removal="removal" :index="index" @close="closeRemoval" @confirm="confirmRemoval"></RemoveLinkModal>
     </div>
 </Layout>
 </template>
 
 <script>
-import Vue from "vue"
-import { mapState, mapGetters } from "vuex"
-import { websocketMixin } from "@/helpers/websocketMixin"
+import { mapGetters, mapState } from "vuex"
+import moment from "moment"
 import Layout from "@/components/layout/Layout.vue"
-import ServerNodeGeneric from "@/views/strategicView/elements/ServerNodeGeneric.vue"
-import ServerNode from "@/views/strategicView/elements/ServerNode.vue"
-import ServerNodeMini from "@/views/strategicView/elements/ServerNodeMini.vue"
-import ServerNodeMicro from "@/views/strategicView/elements/ServerNodeMicro.vue"
-import TheNodeInfoCard from "@/views/strategicView/elements/NodeInfoCard.vue"
-import TheLinkInfoCard from "@/views/strategicView/elements/LinkInfoCard.vue"
-import ThePinCard from "@/views/strategicView/elements/PinCard.vue"
-import NetworkLegend from "@/views/strategicView/elements/NetworkLegend.vue"
-import NetworkNodeSearch from "@/views/strategicView/elements/NetworkNodeSearch.vue"
-import d3Network from "@/helpers/d3Network.js"
-import { LINK_LEVELS, isProblemLink, managedTarget } from "@/store/modules/connections"
+import { websocketMixin } from "@/helpers/websocketMixin"
+import { agoLabel } from "@/helpers/linkHealth"
+import topologyApi from "@/api/topology"
+import FleetMap from "@/views/strategicView/map/FleetMap.vue"
+import { KIND_LABEL, allFindings, edgeImpact, edgeOfLink, findingFocus, findingsFocus, indexTopology, searchNodes, serverImpact } from "@/views/strategicView/map/mapModel"
+import { analyseFlow, apiQuery, defaultSource, emptyQuery, flowFocus, pathTo, queryReady, restoreQuery, withSource } from "@/views/strategicView/map/flowModel"
+import { FILTERS as BOUNDARY_FILTERS, analyseBoundary, boundaryFocus, selectionFocus } from "@/views/strategicView/map/boundaryModel"
+import { TRACE_KEY, analyseTrace, jobFinished, traceAnswers, traceFocus, traceOrigin, tracePath, traceQuery as traceFlowBody } from "@/views/strategicView/map/traceModel"
+import { FILTERS as ORG_FILTERS, analyseOrganisations, orgFocus, orgSelectionFocus } from "@/views/strategicView/map/orgModel"
+import OverviewSection from "@/views/strategicView/panels/OverviewSection.vue"
+import BoundarySummary from "@/views/strategicView/panels/BoundarySummary.vue"
+import BoundarySelection from "@/views/strategicView/panels/BoundarySelection.vue"
+import FlowForm from "@/views/strategicView/panels/FlowForm.vue"
+import FlowResult from "@/views/strategicView/panels/FlowResult.vue"
+import FlowSelection from "@/views/strategicView/panels/FlowSelection.vue"
+import FindingsSection from "@/views/strategicView/panels/FindingsSection.vue"
+import TraceForm from "@/views/strategicView/panels/TraceForm.vue"
+import TraceResult from "@/views/strategicView/panels/TraceResult.vue"
+import TraceSelection from "@/views/strategicView/panels/TraceSelection.vue"
+import OrgConflict from "@/views/strategicView/panels/OrgConflict.vue"
+import OrgSelection from "@/views/strategicView/panels/OrgSelection.vue"
+import OrgSummary from "@/views/strategicView/panels/OrgSummary.vue"
+import NodePanel from "@/views/strategicView/panels/NodePanel.vue"
+import LinkPanel from "@/views/strategicView/panels/LinkPanel.vue"
+import MapLegend from "@/views/strategicView/panels/MapLegend.vue"
+import ConnectPanel from "@/views/strategicView/panels/ConnectPanel.vue"
+import RemoveLinkModal from "@/views/strategicView/panels/RemoveLinkModal.vue"
+import { connectMixin } from "@/views/strategicView/connectMixin"
+import { isFinalJob } from "@/helpers/jobs"
 
 const LINK_TEST_START_TIMEOUT = 15000
-const PROBLEMS_ONLY_KEY = "mfc.strategicView.problemsOnly"
+const SAVE_DELAY = 600
+// The floating bar over the top of the canvas, and a margin elsewhere: fitting and revealing keep clear of them
+const MAP_INSETS = { top: 64, right: 52, bottom: 12, left: 12 }
+const FLOW_DELAY = 200
+// A map served while a change is being worked in (`pending`) is asked for again after this, if no change notice came
+const PENDING_RELOAD_DELAY = 3000
+const LENS_KEY = "mfc.strategicView.lens"
+const FLOW_KEY = "mfc.strategicView.flow."
+const LENSES = [
+    { value: "map", label: "Map", icon: "fas fa-map", title: "The fleet's flows and their health" },
+    { value: "flow", label: "Flow", icon: "fas fa-route", title: "Where an event would go, and where it stops" },
+    { value: "boundary", label: "Boundary", icon: "far fa-object-ungroup", title: "What crosses the edge of the servers you manage, and through which filters" },
+    { value: "organisations", label: "Organisations", icon: "fas fa-building", title: "Organisations your servers don't agree on, and the flows where sync makes copies of them" },
+]
+const LENS_VALUES = LENSES.map((entry) => entry.value)
+// The Flow lens traces an event like this one (nothing is asked from the servers), or a real event found by its UUID
+const FLOW_KINDS = [
+    { value: "what_if", label: "What if", icon: "fas fa-flask", title: "Where an event like this would go: nothing is asked from the servers" },
+    { value: "real", label: "Real event", icon: "fas fa-satellite-dish", title: "Look an event up by its UUID on every server you manage, and compare with where it should be" },
+]
 
-function endpointID(endpoint) {
-    // d3's force layout replaces a link's source and target IDs by the node objects
-    return endpoint !== null && typeof endpoint === "object" ? endpoint.id : endpoint
+// Browser storage is a convenience: private windows and blocked site data make it throw
+function stored(storage, key) {
+    try {
+        return window[storage].getItem(key)
+    } catch (error) {
+        return null
+    }
 }
 
-function readProblemsOnly() {
+function store(storage, key, value) {
     try {
-        return window.localStorage.getItem(PROBLEMS_ONLY_KEY) === "1"
-    } catch (e) {
-        return false
+        window[storage].setItem(key, value)
+    } catch (error) {
+        // Not kept: the default comes back next time
     }
 }
 
 export default {
     name: "TheStrategicView",
-    mixins: [websocketMixin],
+    mixins: [websocketMixin, connectMixin],
     components: {
         Layout,
-        TheNodeInfoCard,
-        TheLinkInfoCard,
-        ThePinCard,
-        NetworkLegend,
-        NetworkNodeSearch,
+        FleetMap,
+        OverviewSection,
+        BoundarySummary,
+        BoundarySelection,
+        FindingsSection,
+        FlowForm,
+        FlowResult,
+        FlowSelection,
+        TraceForm,
+        TraceResult,
+        TraceSelection,
+        OrgConflict,
+        OrgSelection,
+        OrgSummary,
+        NodePanel,
+        LinkPanel,
+        MapLegend,
+        ConnectPanel,
+        RemoveLinkModal,
     },
-    data: function () {
+    props: {
+        fleet_id: { type: Number, default: 0 },
+    },
+    data() {
         return {
-            refreshInProgress: false,
-            graphReady: false,
-            layoutDone: false,
-            network: null,
-            problemsOnly: readProblemsOnly(),
-            linkTest: {
-                startedAt: null, // When the link test was asked for from here, until its outcome is reported
-                waiting: false, // Asked for, not started by the workers yet
-                timer: null,
-            },
-            showSidebar: false,
-            nodeInfoCard: {
-                show: false,
-                position: {top: "4em", left: "unset", right: "1em"}
-            },
-            linkInfoCard: {
-                show: false,
-                position: {top: "4em", left: "unset", right: "1em"}
-            },
-            pinCard: {
-                show: true,
-                position: {top: "4em", left: "unset", right: "1em"}
-            },
-            selectedNode: {},
-            selectedNodeID: null,
-            selectedLink: {},
-            selectedLinkID: null,
-            d3data: {
-                nodes: [],
-                links: []
-            },
-            nodeFunctions: [],
-            svg: null,
-            svgSelection: null,
-            zoom: null,
-            updateData: null,
-            scaleInfo: {x: 0, y: 0, k: 1},
-            actionBarPosition: {top: "15px", right: "unset", left: "15px", bottom: "unset"},
-            minimapRedrawCount: 0,
-            allNodeInstances: [],
+            topology: null,
+            savedPositions: {},
+            layoutLoaded: false,
+            loading: false,
+            reloading: false,
+            loadError: "",
+            mapKey: 0,
+            mapReady: false,
+            selectedId: null,
+            focusMechanism: null,
+            findingId: null,
+            // The cut-offs a selected link or server is behind, highlighted from its panel ("Highlight on map")
+            impactFindings: null,
+            columnTransition: "sv-forward",
+            overviewScroll: 0,
+            searchQuery: "",
+            searchOpen: false,
+            searchIndex: 0,
+            now: Date.now(),
+            linkTest: { startedAt: null, waiting: false, timer: null },
+            insets: MAP_INSETS,
+            lenses: LENSES,
+            lens: LENS_VALUES.includes(stored("localStorage", LENS_KEY)) ? stored("localStorage", LENS_KEY) : "map",
+            // The event traced in the Flow lens, and the answers for it ("as configured" too, to see what is cut off)
+            flowQuery: null,
+            flowResult: null,
+            flowCompare: null,
+            flowLoading: false,
+            flowError: "",
+            // What crosses the edge of the servers the viewer manages, and which of it the column and the map keep
+            boundary: null,
+            boundaryLoading: false,
+            boundaryError: "",
+            boundaryFilter: "all",
+            // The organisations the fleet's servers don't agree on, the conflict the column shows, and the kind it lists
+            organisations: null,
+            orgLoading: false,
+            orgError: "",
+            orgFilter: "all",
+            orgPicked: null,
+            // An organisation asked for by `?org=<uuid>` while the lens was still reading its answer
+            orgWanted: null,
+            // A real event looked up on every server (a job the jobs store keeps current), the copy it is traced from
+            // when the viewer picked one, and the engine's answers from there ("as configured" and "as they are now")
+            flowKinds: FLOW_KINDS,
+            flowKind: "what_if",
+            traceJobId: null,
+            traceOriginChoice: null,
+            traceHealth: null,
+            traceConfig: null,
+            tracePredicting: false,
+            tracePredictionError: "",
+            traceStarting: false,
+            traceCancelling: false,
+            traceError: "",
         }
+    },
+    // Not reactive on purpose; set before the immediate fleet watcher runs `load()`
+    beforeCreate() {
+        this.pendingPositions = {}
+        this.saveTimer = null
+        this.reloadQueued = false
+        this.pendingTimer = null
+        this.ticker = null
+        this.loadedFleet = null
+        this.flowTimer = null
+        this.flowToken = 0
+        this.boundaryToken = 0
+        this.orgToken = 0
+        this.traceToken = 0
     },
     computed: {
         ...mapState({
             selectedFleet: state => state.fleets.selected,
-            remote_connections: state => state.servers.remote_connections,
-            server_refresh_enqueued: state => state.servers.server_refresh_enqueued,
             server_link_test: state => state.servers.server_link_test,
         }),
         ...mapGetters({
-            serverCount: "servers/serverCount",
             getServerList: "servers/getServerList",
-            serversByURL: "servers/serversByURL",
-            serversByUUID: "servers/serversByUUID",
-            getServerRefreshEnqueued: "servers/getServerRefreshEnqueued",
-            getConnectionList: "connections/getConnectionList",
-            serverWorst: "health/serverWorst",
+            wsConnected: "websocket/wsConnected",
+            topologyChangedAt: "websocket/topologyChangedAt",
         }),
-        // What stays visible with "Problems only": broken and degraded links (unused ones aside), their two ends,
-        // and the servers with critical or warning issues
-        problemFocus() {
-            const links = new Set()
-            const nodes = new Set()
-            this.d3data.links.forEach(link => {
-                if (isProblemLink(link)) {
-                    links.add(link.vid)
-                    nodes.add(endpointID(link.source))
-                    nodes.add(endpointID(link.target))
-                }
-            })
-            this.getServerList.forEach(server => {
-                const worst = this.serverWorst[server.id]
-                if (worst === "critical" || worst === "warning") {
-                    nodes.add(server.id)
-                }
-            })
-            return { links, nodes }
+        index() {
+            return this.topology ? indexTopology(this.topology) : null
         },
-        // Worst level of the links reaching each node, for the search results
-        incomingLinkLevel() {
-            const levels = {}
-            this.d3data.links.forEach(link => {
-                if (link.health && link.health.disabled) {
-                    return
-                }
-                const target = endpointID(link.target)
-                const level = (link.health && link.health.level) || "unknown"
-                if (levels[target] === undefined || LINK_LEVELS.indexOf(level) < LINK_LEVELS.indexOf(levels[target])) {
-                    levels[target] = level
-                }
-            })
-            return levels
+        hasServers() {
+            return Boolean(this.topology && this.topology.nodes.some(node => node.kind === "managed"))
         },
-        searchableNodes() {
-            return this.d3data.nodes.map(node => {
-                if (node._managed_server) {
-                    return {
-                        id: node.id,
-                        name: node.name || node.url || `#${node.id}`,
-                        url: node.url || "",
-                        managed: true,
-                        level: this.serverWorst[node.id] || "ok",
-                    }
-                }
-                return {
-                    id: node.id,
-                    name: node.name || node.url || String(node.id),
-                    url: node.url || "",
-                    managed: false,
-                    level: this.incomingLinkLevel[node.id] || "unknown",
-                }
-            })
+        selectedNode() {
+            return this.index && this.selectedId ? this.index.nodes.get(this.selectedId) || null : null
         },
-        hasActiveSelection() {
-            return this.selectedNodeID !== null || this.selectedLinkID !== null
+        selectedEdge() {
+            return this.index && this.selectedId ? this.index.edges.get(this.selectedId) || null : null
         },
-        getRefreshEnqueued: function() {
-            // the server list only holds the servers of the selected fleet
-            return this.getServerList.some(server => this.server_refresh_enqueued[server.id])
+        // The deep link in the URL (see focusFromRoute), as one value: a URL carrying a link and a finding is applied once
+        routeFocusKey() {
+            const query = this.$route.query
+            return [query.link, query.node, query.finding, query.trace, query.org, query.setup].map(value => value || "").join("|")
+        },
+        activeFinding() {
+            return this.topology && this.findingId ? allFindings(this.topology).find(f => f.id === this.findingId) || null : null
+        },
+        findingFocus() {
+            return this.activeFinding ? findingFocus(this.topology, this.activeFinding, this.index) : null
+        },
+        flowView() {
+            if (this.lens !== "flow" || this.flowKind === "real" || !this.topology || !this.flowResult) {
+                return null
+            }
+            return analyseFlow(this.topology, this.flowResult, this.flowCompare, this.index)
+        },
+        traceJob() {
+            return this.traceJobId ? this.$store.getters["jobs/job"](this.traceJobId) : null
+        },
+        traceAnswers() {
+            return traceAnswers(this.traceJob)
+        },
+        traceOrigin() {
+            if (!this.traceJob || !this.topology) {
+                return null
+            }
+            return traceOrigin(this.traceAnswers, this.topology, this.traceOriginChoice, jobFinished(this.traceJob))
+        },
+        // The flow question for the event as its origin holds it (null while the origin is unknown, or its copy can't
+        // be read), as text: the prediction is asked again only when it changes
+        traceRequest() {
+            const origin = this.traceOrigin
+            if (!origin || origin.serverId === null) {
+                return null
+            }
+            const body = traceFlowBody(this.traceAnswers.get(origin.serverId), "config")
+            return body ? JSON.stringify(body) : null
+        },
+        traceView() {
+            if (this.lens !== "flow" || this.flowKind !== "real" || !this.topology || !this.traceJob) {
+                return null
+            }
+            return analyseTrace(this.topology, this.traceAnswers, this.traceOrigin, this.traceHealth, this.traceConfig, this.index)
+        },
+        // What FlowSelection needs to name the traced event on an edge
+        traceFlowQuery() {
+            const query = this.traceHealth && this.traceHealth.query
+            return query ? { source: query.source, distribution: query.distribution, sharingGroup: query.sharing_group || null } : null
+        },
+        legendLens() {
+            return this.lens === "flow" && this.flowKind === "real" ? "trace" : this.lens
+        },
+        boundaryView() {
+            if (this.lens !== "boundary" || !this.topology || !this.boundary) {
+                return null
+            }
+            return analyseBoundary(this.topology, this.boundary, this.index)
+        },
+        orgView() {
+            if (this.lens !== "organisations" || !this.topology || !this.organisations) {
+                return null
+            }
+            return analyseOrganisations(this.topology, this.organisations, this.index, this.orgPicked)
+        },
+        // What stays bright: in Flow, the event's way (to the selection when there is one); in Boundary, what crosses
+        // (the selection's crossings, or those the column's filter keeps); else a finding
+        mapFocus() {
+            if (this.connectOverlay) {
+                return this.connectOverlay.focus
+            }
+            if (this.lens === "flow" && this.flowKind === "real") {
+                if (!this.traceView) {
+                    return null
+                }
+                return this.selectedId ? tracePath(this.traceView, this.selectedId, this.index) : traceFocus(this.traceView, this.topology, this.index)
+            }
+            if (this.lens === "flow") {
+                if (!this.flowView) {
+                    return null
+                }
+                return this.selectedId ? pathTo(this.flowView, this.selectedId, this.index) : flowFocus(this.flowView, this.topology, this.index)
+            }
+            if (this.lens === "boundary") {
+                if (!this.boundaryView) {
+                    return null
+                }
+                return this.selectedId ? selectionFocus(this.boundaryView, this.selectedId, this.index) : boundaryFocus(this.boundaryView, this.boundaryFilter)
+            }
+            if (this.lens === "organisations") {
+                if (!this.orgView) {
+                    return null
+                }
+                return this.selectedId ? orgSelectionFocus(this.orgView, this.selectedId, this.index) : orgFocus(this.orgView, this.orgFilter)
+            }
+            return this.impactFindings ? findingsFocus(this.topology, this.impactFindings, this.index) : this.findingFocus
+        },
+        connectRunning() {
+            return Boolean(this.connectJob) && !isFinalJob(this.connectJob)
+        },
+        connectHint() {
+            if (this.connect.mode) {
+                return "Click a server, then the server its events should reach (or drag between them)."
+            }
+            if (this.connect.open && !this.connect.jobId && (!this.connect.form.source || !this.connect.form.target)) {
+                return this.connect.form.source ? "Click the server its events should reach, or pick it in the column." : "Click the server whose events should go out."
+            }
+            return ""
+        },
+        backLabel() {
+            if (this.lens === "flow") {
+                return "Flow"
+            }
+            if (this.lens === "organisations") {
+                return this.orgView && this.orgView.picked ? this.orgView.picked.name : "Organisations"
+            }
+            return this.lens === "boundary" ? "Boundary" : "Overview & findings"
+        },
+        hullLabel() {
+            const count = this.topology ? this.topology.nodes.filter(node => node.kind === "managed").length : 0
+            const name = this.selectedFleet ? this.selectedFleet.name : "Fleet"
+            return `${name} · ${count} server${count === 1 ? "" : "s"}`
+        },
+        latestSnapshot() {
+            if (!this.topology) {
+                return null
+            }
+            const times = this.topology.nodes.filter(node => node.kind === "managed" && typeof node.snapshot_at === "number").map(node => node.snapshot_at)
+            return times.length ? Math.max(...times) : null
+        },
+        latestSnapshotAgo() {
+            return this.latestSnapshot ? agoLabel(this.latestSnapshot, this.now) : ""
+        },
+        latestSnapshotTitle() {
+            return this.latestSnapshot ? moment.unix(this.latestSnapshot).format("LLL") : ""
+        },
+        topologyStamp() {
+            return this.selectedFleet ? this.topologyChangedAt(this.selectedFleet.id) : 0
+        },
+        // The map as it was before a change still being worked in: it updates in place shortly
+        mapPending() {
+            return Boolean(this.topology && this.topology.pending)
+        },
+        searchResults() {
+            return this.topology ? searchNodes(this.topology, this.searchQuery) : []
         },
         linkTestRunning() {
-            return this.getServerList.filter(server => this.server_link_test[server.id]?.testing).length
+            return this.getServerList.filter(server => this.server_link_test[server.id] && this.server_link_test[server.id].testing).length
         },
         linkTestSeen() {
-            // Servers the workers reported on since the test was asked for. Compared by time, not by watching the
-            // running count: a server without API key starts and ends within the same tick
+            // Servers the workers reported on since the test was asked for (compared by time: a server without API
+            // key starts and ends within the same tick)
             if (this.linkTest.startedAt === null) {
                 return []
             }
-            return this.getServerList.filter(server => (this.server_link_test[server.id]?.updated || 0) >= this.linkTest.startedAt)
+            return this.getServerList.filter(server => ((this.server_link_test[server.id] || {}).updated || 0) >= this.linkTest.startedAt)
         },
         linkTestInProgress() {
             return this.linkTestRunning > 0 || (this.linkTest.waiting && this.linkTestSeen.length === 0)
@@ -309,52 +749,877 @@ export default {
         },
     },
     methods: {
-        fleetRefresh() {
-            this.wsFleetRefresh(this.selectedFleet.id)
+        kindLabel(node) {
+            return node.kind === "other_fleet" && node.fleet_name ? `${KIND_LABEL.other_fleet} · ${node.fleet_name}` : KIND_LABEL[node.kind]
         },
-        applyProblemFocus() {
-            if (this.network !== null) {
-                this.network.setFocus(this.problemsOnly ? this.problemFocus : null)
-            }
-        },
-        locateNode(nodeID) {
-            if (this.network === null || !this.network.focusNode(nodeID)) {
+
+        // ---- Data
+        async load() {
+            const fleet = this.selectedFleet
+            if (!fleet) {
                 return
             }
-            const node = this.d3data.nodes.find(n => n.id === nodeID)
-            if (node !== undefined && node._managed_server) {
-                this.selectNode(node)
+            this.loadedFleet = fleet.id
+            this.loading = true
+            this.loadError = ""
+            this.mapReady = false
+            this.layoutLoaded = false
+            this.selectedId = null
+            this.findingId = null
+            this.impactFindings = null
+            this.focusMechanism = null
+            this.resetFlow()
+            this.resetTrace()
+            this.resetBoundary()
+            this.resetOrganisations()
+            this.closeConnect()
+            this.closeRemoval()
+            this.connectEnds = null
+            this.flushPositions()
+            clearTimeout(this.pendingTimer)
+            try {
+                const [topology, layout] = await Promise.all([topologyApi.topology(fleet.id), topologyApi.layout(fleet.id)])
+                if (this.loadedFleet !== fleet.id) {
+                    return
+                }
+                this.topology = Object.freeze(topology)
+                this.followPending()
+                this.savedPositions = Object.freeze((layout && layout.positions) || {})
+                this.layoutLoaded = true
+                this.mapKey += 1
+                if (this.lens === "flow") {
+                    this.startFlow()
+                } else if (this.lens === "boundary") {
+                    this.loadBoundary()
+                } else if (this.lens === "organisations") {
+                    this.loadOrganisations()
+                }
+            } catch (error) {
+                this.topology = null
+                this.loadError = typeof error === "string" ? error : "The server did not answer."
+            } finally {
+                this.loading = false
             }
+            this.$store.dispatch("servers/fetchServers", { force: false }).catch(() => {})
         },
-        // `?link=<vid>` (from the Connections page): show that link and its card, then drop it from the URL
-        focusLinkFromRoute() {
-            const vid = this.$route.query.link
-            if (!vid || this.network === null || !this.layoutDone) {
+        // A change announced by the backend: the map restyles in place (positions stay)
+        async reload() {
+            if (!this.selectedFleet || !this.topology) {
                 return
             }
-            const query = { ...this.$route.query }
-            delete query.link
-            // The sidebar closes on route changes: select the link once the URL is updated
-            this.$router.replace({ query }).catch(() => {}).then(() => {
-                const link = this.network.focusLink(String(vid))
-                if (link !== null) {
-                    this.selectLink(link)
-                    this.showSidebar = true
-                } else {
-                    this.$bvToast.toast("It is not part of this fleet's graph: the fleet or its links may have changed.", {
-                        title: "Link not found",
-                        variant: "warning",
-                    })
+            if (this.reloading) {
+                this.reloadQueued = true
+                return
+            }
+            const fleetID = this.selectedFleet.id
+            this.reloading = true
+            try {
+                const topology = await topologyApi.topology(fleetID)
+                if (this.selectedFleet && this.selectedFleet.id === fleetID) {
+                    this.topology = Object.freeze(topology)
+                    this.followPending()
+                    this.dropMissingSelection()
+                    this.refreshFlow()
+                    if (this.lens === "boundary") {
+                        this.loadBoundary()
+                    } else if (this.lens === "organisations") {
+                        this.loadOrganisations()
+                    }
+                }
+            } catch (error) {
+                // The next change notice or a page reload brings it back; a pending map is asked for again
+                this.followPending()
+            } finally {
+                this.reloading = false
+            }
+            if (this.reloadQueued) {
+                this.reloadQueued = false
+                this.reload()
+            }
+        },
+        // A map served while a change is still being worked in: the change notice reloads it, or this does if the notice
+        // is slow to come (the server stops serving a pending map once its notice is overdue)
+        followPending() {
+            clearTimeout(this.pendingTimer)
+            this.pendingTimer = null
+            if (this.mapPending) {
+                this.pendingTimer = setTimeout(() => {
+                    this.pendingTimer = null
+                    this.reload()
+                }, PENDING_RELOAD_DELAY)
+            }
+        },
+        dropMissingSelection() {
+            if (this.selectedId && !this.selectedNode && !this.selectedEdge) {
+                this.selectedId = null
+                this.focusMechanism = null
+            }
+            if (this.findingId && !this.activeFinding) {
+                this.findingId = null
+            }
+            if (this.impactFindings) {
+                const known = new Set(allFindings(this.topology).map(finding => finding.id))
+                const kept = this.impactFindings.filter(id => known.has(id))
+                this.impactFindings = kept.length ? kept : null
+            }
+        },
+        onMapReady() {
+            this.mapReady = true
+            this.focusFromRoute()
+        },
+
+        // ---- Layout saving: drags are batched, a re-arrange replaces everything
+        queuePositions({ positions, replace }) {
+            if (!this.selectedFleet) {
+                return
+            }
+            if (replace) {
+                clearTimeout(this.saveTimer)
+                this.pendingPositions = {}
+                this.savePositions(this.selectedFleet.id, positions, true)
+                return
+            }
+            Object.assign(this.pendingPositions, positions)
+            clearTimeout(this.saveTimer)
+            this.saveTimer = setTimeout(() => this.flushPositions(), SAVE_DELAY)
+        },
+        flushPositions() {
+            clearTimeout(this.saveTimer)
+            const positions = this.pendingPositions
+            this.pendingPositions = {}
+            if (Object.keys(positions).length && this.loadedFleet !== null) {
+                this.savePositions(this.loadedFleet, positions, false)
+            }
+        },
+        savePositions(fleetID, positions, replace) {
+            topologyApi.saveLayout(fleetID, positions, replace).catch(error => {
+                this.$bvToast.toast(typeof error === "string" ? error : "The server did not answer.", {
+                    title: "Could not save the map layout",
+                    variant: "warning",
+                })
+            })
+        },
+        async rearrange() {
+            const ok = await this.$bvModal.msgBoxConfirm("The whole map is laid out again; the positions saved for this fleet are replaced.", {
+                title: "Re-arrange the map?",
+                size: "sm",
+                okTitle: "Re-arrange",
+                cancelTitle: "Cancel",
+                centered: true,
+            }).catch(() => false)
+            if (ok && this.$refs.map) {
+                this.$refs.map.rearrange()
+            }
+        },
+
+        // ---- Selection
+        selectFromMap(id) {
+            if (this.isProposalEdge(id) || this.pickEndFromMap(id)) {
+                return
+            }
+            if (this.connect.open && id !== null) {
+                if (this.connectRunning) {
+                    return
+                }
+                this.closeConnect()
+            }
+            this.select(id)
+        },
+        selectFromPanel(id) {
+            this.select(id)
+            this.$nextTick(() => this.$refs.map && this.$refs.map.reveal(id))
+        },
+        select(id) {
+            if (id === this.selectedId) {
+                return
+            }
+            if (id !== null) {
+                this.findingId = null
+            }
+            this.impactFindings = null
+            this.columnTransition = id === null ? "sv-backward" : "sv-forward"
+            this.focusMechanism = null
+            this.selectedId = id
+        },
+        clearSelection() {
+            this.select(null)
+        },
+        locate(id) {
+            if (this.$refs.map) {
+                this.$refs.map.locate(id)
+            }
+        },
+        focusFinding(id) {
+            this.findingId = id
+            this.impactFindings = null
+            if (id && this.findingFocus && this.$refs.map) {
+                this.$refs.map.revealKeys(this.findingFocus.nodes)
+            }
+        },
+        // From a link or server panel: the cut-offs it is behind (null clears)
+        highlightImpact(ids) {
+            this.impactFindings = ids && ids.length ? ids.slice() : null
+            if (this.impactFindings && this.$refs.map) {
+                this.$refs.map.revealKeys(findingsFocus(this.topology, this.impactFindings, this.index).nodes)
+            }
+        },
+
+        // ---- Lenses and the Flow lens
+        setLens(lens) {
+            if (lens === this.lens) {
+                return
+            }
+            this.lens = lens
+            store("localStorage", LENS_KEY, lens)
+            this.findingId = null
+            this.impactFindings = null
+            if (lens === "flow") {
+                this.startFlow()
+            } else {
+                this.flowToken += 1
+                clearTimeout(this.flowTimer)
+                this.flowLoading = false
+            }
+            if (lens === "boundary") {
+                this.loadBoundary()
+            } else {
+                this.boundaryToken += 1
+                this.boundaryLoading = false
+            }
+            if (lens === "organisations") {
+                this.loadOrganisations()
+            } else {
+                this.orgToken += 1
+                this.orgLoading = false
+                this.orgWanted = null
+            }
+        },
+
+        // ---- The Organisations lens: asked when the lens opens and after every change of the map (a change of what
+        // the fleet's servers list is one); an answer for an older question is dropped
+        async loadOrganisations() {
+            const fleet = this.selectedFleet
+            if (!fleet || !this.topology) {
+                return
+            }
+            const token = ++this.orgToken
+            this.orgLoading = true
+            this.orgError = ""
+            try {
+                const answer = await topologyApi.organisations(fleet.id)
+                if (token !== this.orgToken) {
+                    return
+                }
+                this.organisations = Object.freeze(answer)
+                // A conflict that cleared since: back to the list
+                if (this.orgPicked && !(answer.conflicts || []).some(conflict => conflict.id === this.orgPicked)) {
+                    this.orgPicked = null
+                }
+                this.applyWantedOrganisation()
+            } catch (error) {
+                if (token === this.orgToken) {
+                    this.organisations = null
+                    this.orgError = typeof error === "string" ? error : "The server did not answer."
+                    this.orgWanted = null
+                }
+            } finally {
+                if (token === this.orgToken) {
+                    this.orgLoading = false
+                }
+            }
+        },
+        resetOrganisations() {
+            this.orgToken += 1
+            this.organisations = null
+            this.orgLoading = false
+            this.orgError = ""
+            this.orgFilter = "all"
+            this.orgPicked = null
+            this.orgWanted = null
+        },
+        setOrgFilter(filter) {
+            this.orgFilter = ORG_FILTERS[filter] ? filter : "all"
+            if (this.orgFilter !== "all" && this.$refs.map && this.mapFocus && this.mapFocus.nodes.size) {
+                this.$refs.map.revealKeys(this.mapFocus.nodes)
+            }
+        },
+        // The column shows one conflict (null: the list); its servers come into view
+        pickConflict(id) {
+            if (this.selectedId) {
+                this.select(null)
+            }
+            this.columnTransition = id ? "sv-forward" : "sv-backward"
+            this.orgPicked = id || null
+            this.$nextTick(() => {
+                if (id && this.$refs.map && this.mapFocus && this.mapFocus.nodes.size) {
+                    this.$refs.map.revealKeys(this.mapFocus.nodes)
                 }
             })
         },
+        // `?org=<uuid>` (Needs attention), once the lens has its answer: the conflict that organisation is in
+        applyWantedOrganisation() {
+            const uuid = this.orgWanted
+            if (!uuid || !this.orgView) {
+                return
+            }
+            this.orgWanted = null
+            const conflict = this.orgView.byUuid.get(uuid)
+            if (conflict) {
+                this.pickConflict(conflict.id)
+            } else {
+                this.$bvToast.toast("The servers of this fleet agree on that organisation now.", {
+                    title: "Cleared since",
+                    variant: "info",
+                })
+            }
+        },
+
+        // ---- The Boundary lens: asked when the lens opens and after every change of the map (cheap: no event is
+        // traced); an answer for an older question is dropped
+        async loadBoundary() {
+            const fleet = this.selectedFleet
+            if (!fleet || !this.topology) {
+                return
+            }
+            const token = ++this.boundaryToken
+            this.boundaryLoading = true
+            this.boundaryError = ""
+            try {
+                const answer = await topologyApi.boundary(fleet.id)
+                if (token === this.boundaryToken) {
+                    this.boundary = Object.freeze(answer)
+                }
+            } catch (error) {
+                if (token === this.boundaryToken) {
+                    this.boundary = null
+                    this.boundaryError = typeof error === "string" ? error : "The server did not answer."
+                }
+            } finally {
+                if (token === this.boundaryToken) {
+                    this.boundaryLoading = false
+                }
+            }
+        },
+        resetBoundary() {
+            this.boundaryToken += 1
+            this.boundary = null
+            this.boundaryLoading = false
+            this.boundaryError = ""
+            this.boundaryFilter = "all"
+        },
+        setBoundaryFilter(filter) {
+            this.boundaryFilter = BOUNDARY_FILTERS[filter] ? filter : "all"
+            // A narrower filter may keep only part of the map: bring it into view
+            if (this.boundaryFilter !== "all" && this.$refs.map && this.mapFocus && this.mapFocus.nodes.size) {
+                this.$refs.map.revealKeys(this.mapFocus.nodes)
+            }
+        },
+        // Entering the lens: the selected server becomes the source; else the query of this fleet kept in this tab,
+        // else the server sending to the most others. A query already there is asked again (the map may have changed)
+        startFlow() {
+            if (!this.topology) {
+                return
+            }
+            if (this.flowKind === "real") {
+                this.restoreTrace()
+                return
+            }
+            const selected = this.selectedNode && this.selectedNode.kind === "managed" ? this.selectedNode.key : null
+            if (selected) {
+                this.select(null)
+                this.setFlowQuery(withSource(this.flowQuery, selected, this.index))
+                return
+            }
+            if (this.flowQuery && this.index.nodes.has(this.flowQuery.source)) {
+                this.revealFlowSource()
+                this.scheduleFlow(0)
+                return
+            }
+            let saved = null
+            try {
+                saved = JSON.parse(stored("sessionStorage", FLOW_KEY + this.topology.fleet_id) || "null")
+            } catch (error) {
+                saved = null
+            }
+            const restored = restoreQuery(saved, this.index)
+            const source = restored ? null : defaultSource(this.topology, {}, this.index)
+            this.setFlowQuery(restored || (source ? emptyQuery(source) : null))
+        },
+        setFlowQuery(query) {
+            const before = this.flowQuery
+            this.flowQuery = query
+            if (query && this.topology) {
+                store("sessionStorage", FLOW_KEY + this.topology.fleet_id, JSON.stringify(query))
+            }
+            if (query && (!before || before.source !== query.source)) {
+                this.revealFlowSource()
+            }
+            this.scheduleFlow(FLOW_DELAY)
+        },
+        // Where the event starts stays in view (the map may still be zoomed on an earlier selection)
+        revealFlowSource() {
+            this.$nextTick(() => {
+                if (this.lens === "flow" && this.flowQuery && this.$refs.map) {
+                    this.$refs.map.reveal(this.flowQuery.source)
+                }
+            })
+        },
+        setFlowMode(mode) {
+            if (this.flowQuery && mode !== this.flowQuery.mode) {
+                this.setFlowQuery(Object.assign({}, this.flowQuery, { mode }))
+            }
+        },
+        // "Trace an event" of a server's panel
+        traceFrom(key) {
+            this.select(null)
+            this.useFlowKind("what_if")
+            this.setFlowQuery(withSource(this.flowQuery, key, this.index))
+            this.setLens("flow")
+        },
+        // "Trace in Flow" of a finding: its exact query
+        traceQuery(query) {
+            this.findingId = null
+            this.select(null)
+            this.useFlowKind("what_if")
+            this.setFlowQuery(query)
+            this.setLens("flow")
+        },
+        resetFlow() {
+            this.flowToken += 1
+            clearTimeout(this.flowTimer)
+            this.flowQuery = null
+            this.flowResult = null
+            this.flowCompare = null
+            this.flowLoading = false
+            this.flowError = ""
+        },
+        // The map changed: the source may be gone, or its sharing group; otherwise the same event is traced again
+        refreshFlow() {
+            if (this.lens === "flow" && this.flowKind === "real") {
+                this.runTracePrediction()
+                return
+            }
+            if (this.lens !== "flow" || !this.flowQuery) {
+                return
+            }
+            const source = this.index.nodes.get(this.flowQuery.source)
+            if (!source || source.kind !== "managed") {
+                this.flowQuery = null
+                this.flowResult = null
+                this.flowCompare = null
+                this.startFlow()
+                return
+            }
+            const checked = Object.assign(withSource(this.flowQuery, this.flowQuery.source, this.index), { org: this.flowQuery.org })
+            if (JSON.stringify(checked) !== JSON.stringify(this.flowQuery)) {
+                this.setFlowQuery(checked)
+            } else {
+                this.scheduleFlow(0)
+            }
+        },
+        scheduleFlow(delay) {
+            clearTimeout(this.flowTimer)
+            if (this.lens !== "flow") {
+                return
+            }
+            this.flowTimer = setTimeout(() => this.runFlow(), delay)
+        },
+        // Asks for the flow; "as they are now" also asks "as configured", to show what current health cuts off. An
+        // answer for an older query is dropped.
+        async runFlow() {
+            const query = this.flowQuery
+            const fleet = this.selectedFleet
+            if (!fleet || !this.topology || !queryReady(query, this.index)) {
+                this.flowResult = null
+                this.flowCompare = null
+                this.flowLoading = false
+                return
+            }
+            const token = ++this.flowToken
+            this.flowLoading = true
+            this.flowError = ""
+            try {
+                const asked = topologyApi.flow(fleet.id, apiQuery(query, this.index))
+                const configured = query.mode === "health"
+                    ? topologyApi.flow(fleet.id, apiQuery(query, this.index, "config")).catch(() => null)
+                    : Promise.resolve(null)
+                const [result, compare] = await Promise.all([asked, configured])
+                if (token !== this.flowToken) {
+                    return
+                }
+                this.flowResult = Object.freeze(result)
+                this.flowCompare = compare ? Object.freeze(compare) : null
+            } catch (error) {
+                if (token !== this.flowToken) {
+                    return
+                }
+                this.flowResult = null
+                this.flowCompare = null
+                this.flowError = typeof error === "string" ? error : "The server did not answer."
+            } finally {
+                if (token === this.flowToken) {
+                    this.flowLoading = false
+                }
+            }
+        },
+
+        // ---- The real event: looked up on every server as a job, laid over what the engine predicts from its origin
+        // The Flow lens's kind: what if / real event, remembered per fleet in this tab with the trace shown
+        setFlowKind(kind) {
+            if (kind === this.flowKind) {
+                return
+            }
+            this.select(null)
+            this.useFlowKind(kind)
+            if (this.lens === "flow") {
+                this.startFlow()
+            }
+        },
+        useFlowKind(kind) {
+            this.flowKind = kind === "real" ? "real" : "what_if"
+            if (this.flowKind === "real") {
+                this.flowToken += 1
+                clearTimeout(this.flowTimer)
+                this.flowLoading = false
+            }
+            this.keepTrace()
+        },
+        // Keyed by the fleet being loaded: `load()` reads it before the new fleet's topology arrives
+        keptTrace() {
+            if (this.loadedFleet === null) {
+                return null
+            }
+            try {
+                const kept = JSON.parse(stored("sessionStorage", TRACE_KEY + this.loadedFleet) || "null")
+                return kept && typeof kept === "object" ? kept : null
+            } catch (error) {
+                return null
+            }
+        },
+        keepTrace() {
+            if (this.loadedFleet !== null) {
+                store("sessionStorage", TRACE_KEY + this.loadedFleet, JSON.stringify({
+                    kind: this.flowKind, job_id: this.traceJobId, origin: this.traceOriginChoice,
+                }))
+            }
+        },
+        // Entering the real-event kind: the trace already shown, else the one kept for this fleet in this tab
+        restoreTrace() {
+            if (this.traceJobId) {
+                if (!this.traceJob) {
+                    this.loadTraceJob(this.traceJobId, this.traceOriginChoice)
+                } else {
+                    this.runTracePrediction()
+                }
+                return
+            }
+            const kept = this.keptTrace()
+            if (kept && typeof kept.job_id === "string") {
+                this.loadTraceJob(kept.job_id, Number.isInteger(kept.origin) ? kept.origin : null)
+            }
+        },
+        // Shows a trace that exists (a recent one, a deep link, the kept one): the jobs store fetches it and keeps it
+        // current; no new job is started
+        loadTraceJob(jobID, origin = null) {
+            this.traceToken += 1
+            this.traceJobId = jobID
+            this.traceOriginChoice = origin
+            this.traceHealth = null
+            this.traceConfig = null
+            this.tracePredictionError = ""
+            this.traceError = ""
+            this.keepTrace()
+            this.$store.dispatch("jobs/fetch", jobID).then(() => {
+                if (this.traceJobId === jobID && this.traceJob && this.traceJob.kind !== "event_trace") {
+                    this.forgetTrace("This job is not an event trace.")
+                }
+            }).catch(() => {
+                if (this.traceJobId === jobID) {
+                    this.forgetTrace("This trace is no longer available.")
+                }
+            })
+        },
+        forgetTrace(message) {
+            this.traceToken += 1
+            this.traceJobId = null
+            this.traceOriginChoice = null
+            this.traceHealth = null
+            this.traceConfig = null
+            this.traceError = message || ""
+            this.keepTrace()
+        },
+        async startTrace(uuid) {
+            const fleet = this.selectedFleet
+            if (!fleet || this.traceStarting) {
+                return
+            }
+            this.traceStarting = true
+            this.traceError = ""
+            try {
+                const answer = await topologyApi.trace(fleet.id, uuid)
+                if (!this.selectedFleet || this.selectedFleet.id !== fleet.id) {
+                    return
+                }
+                // Not tracked: the column shows its progress, so no toast when it ends
+                this.$store.commit("jobs/setJob", answer.job)
+                this.select(null)
+                this.loadTraceJob(answer.job_id)
+            } catch (error) {
+                this.traceError = typeof error === "string" ? error : "The server did not answer."
+            } finally {
+                this.traceStarting = false
+            }
+        },
+        openTrace(jobID) {
+            this.select(null)
+            this.loadTraceJob(jobID)
+        },
+        async cancelTrace() {
+            if (!this.traceJobId || this.traceCancelling) {
+                return
+            }
+            this.traceCancelling = true
+            try {
+                await this.$store.dispatch("jobs/cancel", this.traceJobId)
+            } catch (error) {
+                this.$bvToast.toast(typeof error === "string" ? error : "The server did not answer.", { title: "Could not cancel the trace", variant: "warning" })
+            } finally {
+                this.traceCancelling = false
+            }
+        },
+        pickTraceOrigin(serverID) {
+            this.traceOriginChoice = serverID
+            this.keepTrace()
+        },
+        resetTrace() {
+            this.traceToken += 1
+            this.traceJobId = null
+            this.traceOriginChoice = null
+            this.traceHealth = null
+            this.traceConfig = null
+            this.tracePredicting = false
+            this.tracePredictionError = ""
+            this.traceStarting = false
+            this.traceCancelling = false
+            this.traceError = ""
+            const kept = this.keptTrace()
+            this.flowKind = kept && kept.kind === "real" ? "real" : "what_if"
+        },
+        // Where the event should be, from its origin with its real distribution, sharing group, creator and tags: "as
+        // configured", and "as they are now" (what current health lets through). Asked again when the origin or the map
+        // changes; presence is not asked again
+        async runTracePrediction() {
+            const fleet = this.selectedFleet
+            const request = this.traceRequest
+            const token = ++this.traceToken
+            if (!fleet || !request || this.lens !== "flow" || this.flowKind !== "real") {
+                this.traceHealth = null
+                this.traceConfig = null
+                this.tracePredicting = false
+                const origin = this.traceOrigin
+                this.tracePredictionError = origin && origin.serverId !== null && !request
+                    ? "The copy it is traced from can't be read: the map shows where the event is, not where it should be."
+                    : ""
+                return
+            }
+            const body = JSON.parse(request)
+            this.tracePredicting = true
+            this.tracePredictionError = ""
+            try {
+                const [configured, health] = await Promise.all([
+                    topologyApi.flow(fleet.id, body),
+                    topologyApi.flow(fleet.id, Object.assign({}, body, { mode: "health" })),
+                ])
+                if (token !== this.traceToken) {
+                    return
+                }
+                this.traceConfig = Object.freeze(configured)
+                this.traceHealth = Object.freeze(health)
+            } catch (error) {
+                if (token !== this.traceToken) {
+                    return
+                }
+                this.traceConfig = null
+                this.traceHealth = null
+                this.tracePredictionError = typeof error === "string" ? error : "The server did not answer."
+            } finally {
+                if (token === this.traceToken) {
+                    this.tracePredicting = false
+                }
+            }
+        },
+
+        switchFleet(fleetID) {
+            if (fleetID && (!this.selectedFleet || fleetID !== this.selectedFleet.id)) {
+                this.$router.push({ name: "strategicView", params: { fleet_id: fleetID } }).catch(() => {})
+            }
+        },
+        onKeydown(event) {
+            if (event.key !== "Escape" || event.defaultPrevented) {
+                return
+            }
+            const target = event.target
+            if (target && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable)) {
+                return
+            }
+            if (document.querySelector(".modal.show")) {
+                return
+            }
+            if (this.escapeConnect()) {
+                return
+            }
+            if (this.selectedId) {
+                this.clearSelection()
+            } else if (this.lens === "boundary" && this.boundaryFilter !== "all") {
+                this.boundaryFilter = "all"
+            } else if (this.lens === "organisations" && this.orgPicked) {
+                this.pickConflict(null)
+            } else if (this.lens === "organisations" && this.orgFilter !== "all") {
+                this.orgFilter = "all"
+            } else if (this.findingId) {
+                this.findingId = null
+            }
+        },
+
+        // ---- Search
+        moveSearch(step) {
+            if (!this.searchResults.length) {
+                return
+            }
+            this.searchOpen = true
+            this.searchIndex = (this.searchIndex + step + this.searchResults.length) % this.searchResults.length
+        },
+        pickSearch(i) {
+            const node = this.searchResults[i]
+            if (!node) {
+                return
+            }
+            this.searchQuery = ""
+            this.searchOpen = false
+            // Esc then goes back to the overview, not to the emptied search box
+            if (this.$refs.searchInput) {
+                this.$refs.searchInput.blur()
+            }
+            this.select(node.key)
+            this.$nextTick(() => this.locate(node.key))
+        },
+        closeSearchSoon() {
+            setTimeout(() => { this.searchOpen = false }, 120)
+        },
+
+        // ---- Deep links, dropped from the URL once applied: `?link=<vid>` (from the Connections page, Needs attention)
+        // selects the edge carrying that link; `?node=<key>` selects a node; `&finding=<id>` (Needs attention) also
+        // highlights what it cuts off, or alone highlights that finding with the overview
+        focusFromRoute() {
+            const { link, node, finding, trace, org, setup } = this.$route.query
+            if ((!link && !node && !finding && !trace && !org && !setup) || !this.mapReady || !this.topology) {
+                return
+            }
+            const query = Object.assign({}, this.$route.query)
+            delete query.link
+            delete query.node
+            delete query.finding
+            delete query.trace
+            delete query.org
+            delete query.setup
+            this.$router.replace({ query }).catch(() => {})
+            // `?setup=<job id>` (the Jobs page): that sync link setup, its steps and outcome, in the connect panel
+            if (setup) {
+                this.findingId = null
+                this.openSetupJob(String(setup))
+                return
+            }
+            // `?org=<uuid>` (Needs attention): the Organisations lens on that organisation's conflict
+            if (org) {
+                this.select(null)
+                this.findingId = null
+                this.orgWanted = String(org)
+                if (this.lens === "organisations") {
+                    if (this.organisations && !this.orgLoading) {
+                        this.applyWantedOrganisation()
+                    }
+                } else {
+                    this.setLens("organisations")
+                }
+                return
+            }
+            // `?trace=<job id>` (the Jobs page): that trace in the Flow lens
+            if (trace) {
+                this.select(null)
+                this.findingId = null
+                this.useFlowKind("real")
+                if (this.lens === "flow") {
+                    this.loadTraceJob(String(trace))
+                } else {
+                    // Entering the lens loads the trace shown (restoreTrace)
+                    this.traceJobId = String(trace)
+                    this.traceOriginChoice = null
+                    this.setLens("flow")
+                }
+                return
+            }
+            const wanted = finding ? allFindings(this.topology).find(item => item.id === String(finding)) || null : null
+            if (finding && this.lens !== "map") {
+                this.setLens("map")
+            }
+            let selected = null
+            if (link) {
+                const found = this.linkFor(String(link), wanted)
+                if (!found) {
+                    this.$bvToast.toast("It is not on this fleet's map: the fleet or its links may have changed.", {
+                        title: "Link not found",
+                        variant: "warning",
+                    })
+                } else {
+                    this.select(found.edge.id)
+                    this.focusMechanism = found.mechanism.id
+                    selected = found.edge.id
+                }
+            } else if (node) {
+                if (this.index.nodes.has(String(node))) {
+                    this.select(String(node))
+                    selected = String(node)
+                } else {
+                    this.$bvToast.toast("That server is not on this fleet's map any more.", {
+                        title: "Server not found",
+                        variant: "warning",
+                    })
+                }
+            }
+            if (finding && !wanted) {
+                const gap = String(finding).startsWith("sg_gap:")
+                this.$bvToast.toast(gap ? "The sharing group's events get there now." : "Nothing is cut off there any more.", {
+                    title: "Cleared since",
+                    variant: "info",
+                })
+            } else if (wanted && selected) {
+                // The selection's whole impact, when the finding is part of it: what its panel says
+                const impact = link ? edgeImpact(this.topology, selected, this.index) : serverImpact(this.topology, selected, this.index)
+                this.highlightImpact(impact && impact.findings.includes(wanted.id) ? impact.findings : [wanted.id])
+            } else if (wanted) {
+                this.focusFinding(wanted.id)
+            }
+            if (selected) {
+                this.$nextTick(() => this.locate(selected))
+            }
+        },
+        // The edge carrying a link: the one behind the finding when there is one (a link that pushes and pulls is on two
+        // edges), else the one the Connections page means
+        linkFor(vid, finding) {
+            const cause = finding && finding.kind === "cutoff"
+                ? (finding.causes || []).find(item => String(item.mechanism || "").split(":").slice(1).join("-") === vid)
+                : null
+            const edge = cause ? this.index.edges.get(cause.edge) : null
+            const mechanism = edge ? edge.mechanisms.find(item => item.id === cause.mechanism) : null
+            return mechanism ? { edge, mechanism } : edgeOfLink(this.topology, vid)
+        },
+
+        // ---- Test all links
         fleetLinkTest() {
-            // Disabled right away: the workers report the start of each server's test a moment later
             this.linkTest.startedAt = Date.now()
             this.linkTest.waiting = true
             clearTimeout(this.linkTest.timer)
             this.linkTest.timer = setTimeout(() => {
-                // Still queued: the button is usable again, and the outcome is reported if the test starts later
                 this.linkTest.waiting = false
                 if (this.linkTest.startedAt !== null && this.linkTestSeen.length === 0) {
                     this.$bvToast.toast("The workers have not started it yet: they may be busy with other tasks, or not running. It runs as soon as one is free.", {
@@ -367,7 +1632,7 @@ export default {
         },
         reportLinkTest() {
             const failed = this.linkTestSeen
-                .filter(server => this.server_link_test[server.id]?.error)
+                .filter(server => this.server_link_test[server.id] && this.server_link_test[server.id].error)
                 .map(server => `${server.name}: ${this.server_link_test[server.id].error}`)
             if (failed.length > 0) {
                 const h = this.$createElement
@@ -376,305 +1641,54 @@ export default {
                     variant: "danger",
                 })
             } else {
-                this.$bvToast.toast("The links are shown with their latest test results.", {
+                this.$bvToast.toast("The map shows the latest test results.", {
                     title: "Links tested",
                     variant: "success",
                     autoHideDelay: 3000,
                 })
             }
         },
-        fleetStatusRefresh() {
-            this.wsFleetConnectionTest(this.selectedFleet.id)
-        },
-        toggleNodeInfoSideBar(show) {
-            if (show === undefined) {
-                this.nodeInfoCard.show = !this.nodeInfoCard.show
-            } else {
-                this.nodeInfoCard.show = show
-            }
-        },
-        toggleLinkInfoSideBar(show) {
-            if (show === undefined) {
-                this.linkInfoCard.show = !this.linkInfoCard.show
-            } else {
-                this.linkInfoCard.show = show
-            }
-        },
-        resetPositionsInfo() {
-            this.nodeInfoCard.position.top = "4em"
-            this.nodeInfoCard.position.left = "unset"
-            this.nodeInfoCard.position.right = "1em"
-            this.linkInfoCard.position.top = "4em"
-            this.linkInfoCard.position.left = "unset"
-            this.linkInfoCard.position.right = "1em"
-        },
-        resetPositionsPin() {
-            this.pinCard.position.top = "4em"
-            this.pinCard.position.left = "unset"
-            this.pinCard.position.right = "1em"
-        },
-        togglePinPanel() {
-            this.pinCard.show = !this.pinCard.show
-            this.resetPositionsPin()
-        },
-        showPinnedContentOnNodes() {
-            this.nodeFunctions.forEach(nodeFunctions => {
-                nodeFunctions.setTabIndex(3)
-            });
-        },
-        zoomFit() {
-            if (this.$refs["minimap"]) {
-                this.$refs["minimap"].zoomFit()
-            }
-        },
-        generateGenericNodeComponent(node, htmlNode, d3Node, d3SVGNode) {
-            let ComponentGenericServerNodeClass = Vue.extend(ServerNodeGeneric)
-            let nodeInstance = new ComponentGenericServerNodeClass({
-                parent: this,
-                propsData: {
-                    scaleInfo: this.scaleInfo,
-                    server_id: node.id,
-                    d3Node: d3Node,
-                    d3SVGNode: d3SVGNode,
-                    nodeData: node,
-                }
-            })
-            // nodeInstance.$slots.default = ['Click me!']
-            nodeInstance.$on('nodeFunctions', (nodeFunctions) => {
-                this.nodeFunctions.push(nodeFunctions)
-            })
-            nodeInstance.$mount(htmlNode)
-            this.allNodeInstances.push(nodeInstance)
-            return nodeInstance
-        },
-        selectNode(node) {
-            this.unselectAll()
-            this.selectedNode = node
-            this.selectedNodeID = node.id
-        },
-        selectLink(link) {
-            this.unselectAll()
-            this.selectedLink = link
-            this.selectedLinkID = link.vid
-        },
-        unselectAll() {
-            this.selectedNode = null
-            this.selectedNodeID = null
-            this.selectedLink = null
-            this.selectedLinkID = null
-        },
-        constructNetwork() {
-            const vm = this
-            let eventHandlers = {
-                nodeClick: function(node) {
-                    vm.selectNode(node)
-                    vm.toggleNodeInfoSideBar(true)
-                },
-                refreshMinimap: function() {
-                    vm.minimapRedrawCount++
-                },
-                zoomFit: function() {
-                    vm.zoomFit()
-                },
-                updateScale: function(scaleInfo) {
-                    vm.scaleInfo = Object.assign(vm.scaleInfo, scaleInfo)
-                },
-                linkClicked: function(link) {
-                    vm.selectLink(link)
-                    vm.toggleLinkInfoSideBar(true)
-                },
-                canvasClicked: function() {
-                    vm.unselectAll()
-                },
-            }
-            let componentGenerator = {
-                nodeComponent: function(node, htmlNode, d3Node, d3SVGNode) {
-                    return vm.generateNodeComponent(node, htmlNode, d3Node, d3SVGNode)
-                },
-                miniNodeComponent: function(node, htmlNode, d3Node, d3SVGNode) {
-                    return vm.generateMiniNodeComponent(node, htmlNode, d3Node, d3SVGNode)
-                },
-                microNodeComponent: function(node, htmlNode, d3Node, d3SVGNode) {
-                    return vm.generateMicroNodeComponent(node, htmlNode, d3Node, d3SVGNode)
-                },
-                genericNodeComponent: function(node, htmlNode, d3Node, d3SVGNode) {
-                    return vm.generateGenericNodeComponent(node, htmlNode, d3Node, d3SVGNode)
-                }
-            }
-            if (this.$refs["networkContainer"] !== undefined) {
-                let callbacks = {
-                    // The layout has settled: a link asked for in the URL can be shown
-                    simulationDone: () => {
-                        this.layoutDone = true
-                        this.focusLinkFromRoute()
-                    }
-                }
-                const network = d3Network.constructNetwork(
-                    this.$refs["networkSVG"],
-                    this.$refs["networkContainer"],
-                    this.d3data,
-                    componentGenerator,
-                    eventHandlers,
-                    callbacks
-                )
-                this.svgSelection = network.svgSelection
-                this.zoom = network.zoom
-                this.updateData = network.updateData
-                this.network = Object.freeze({ setFocus: network.setFocus, focusNode: network.focusNode, focusLink: network.focusLink })
-                this.graphReady = true
-                this.applyProblemFocus()
-            }
-        },
-        refreshServers(force=true) {
-            this.refreshInProgress = true
-            return new Promise((resolve, reject) => {
-                this.$store.dispatch("servers/fetchServers", {force: force})
-                    .then(() => {
-                        resolve()
-                    })
-                    .catch(error => {
-                        this.$bvToast.toast(error, {
-                            title: "Could not fetch server index",
-                            variant: "danger",
-                        })
-                        reject()
-                    })
-                    .finally(() => {
-                        this.refreshInProgress = false
-                    })
-            })
-        },
-        refreshConnections(init_only=false) {
-            this.refreshInProgress = true
-            return new Promise((resolve, reject) => {
-                this.$store.dispatch("connections/getConnections", {init_only: init_only})
-                    .then(() => {
-                        resolve()
-                    })
-                    .catch(error => {
-                        this.$bvToast.toast(error, {
-                            title: "Could not fetch connection index",
-                            variant: "danger",
-                        })
-                        reject()
-                    })
-                    .finally(() => {
-                        this.refreshInProgress = false
-                    })
-            })
-        },
-        refreshAllServerOnlineStatus() {
-            this.wsFleetConnectionTest(this.selectedFleet.id)
-        },
-        syncWithStore() {
-            this.d3data.nodes = JSON.parse(JSON.stringify(this.getServerList))
-            this.d3data.links = JSON.parse(JSON.stringify(this.getConnectionList))
-            this.d3data.links.forEach((link, index) => { // remap source -> origin
-                link.origin = link.source
-                link.source = parseInt(link.origin.id)
-                const knownDestination = managedTarget(link, this.serversByUUID, this.serversByURL)
-                if (knownDestination) {
-                    link.target = parseInt(knownDestination.id)
-                    link._managed_server = true
-                } else {
-                    link.target = 'v' + link.destination.Server.id
-                    link.remote_sync_server = link.destination.Server
-                    const targetServer = Object.values(this.remote_connections[link.origin.id] || {}).filter((server) => {
-                        return server.Server.id == link.destination.Server.id
-                    })
-                    link.remote_sync_server.status = targetServer[0] ? targetServer[0].connectionTest : undefined
-                    link._managed_server = false
-                }
-                if (link.filtering_rules.pull_rule_number > 0 || link.filtering_rules.push_rule_number > 0) {
-                    link._has_rules = true
-                }
-                link._internal_sync = link.destination.Server.internal
-                link.id = `${link.source}-${link.target}`
-                link.vid = `${link.source}-${link.destination.Server.id}`
-                link._has_rules = link._has_rules ? true : false
-            })
-            // Add fake nodes
-            this.d3data.links
-                .filter(l => !l._managed_server)
-                .forEach(link => {
-                    const virtualNode = Object.assign({}, link.remote_sync_server)
-                    virtualNode.id = link.target
-                    virtualNode._managed_server = false
-                    this.d3data.nodes.push(virtualNode)
-                })
-            this.d3data.nodes = this.d3data.nodes.map(node => {
-                node._managed_server = node._managed_server === undefined ? true : node._managed_server;
-                return node
-            })
-        },
-        updateWithStore() {
-            this.getConnectionList.forEach((newConnectionLink, index) => {
-                for (let i = 0; i < this.d3data.links.length; i++) {
-                    if (this.d3data.links[i].vid == newConnectionLink.vid) {
-                        const newConnectionLinkHasRules = newConnectionLink.filtering_rules.push_rule_number > 0 || newConnectionLink.filtering_rules.pull_rule_number > 0
-                        this.d3data.links[i]._has_rules = newConnectionLinkHasRules
-                        this.d3data.links[i]._internal_sync = newConnectionLink.destination.Server.internal
-                        this.d3data.links[i].filtering_rules = newConnectionLink.filtering_rules
-                        this.d3data.links[i].destination = newConnectionLink.destination
-                        this.d3data.links[i].health = newConnectionLink.health
-                        this.d3data.links[i].tested_at = newConnectionLink.tested_at
-                    }
-                }
-            })
-            if (typeof this.updateData === 'function') {
-                this.updateData(this.d3data)
-            }
-        }
-    },
-    mounted() {
-        this.svg = this.$refs["networkSVG"]
-        Promise.all([
-            this.refreshServers(false),
-            this.refreshConnections(true),
-            this.refreshAllServerOnlineStatus()
-        ])
-            .then(() => {
-                this.syncWithStore()
-                this.constructNetwork()
-            })
-            .finally(() => {
-                // A server refreshed later may know other servers: its links are fetched again then. Not before: the
-                // first server list fills them as well, and the links were just fetched
-                this.$watch("remote_connections", () => {
-                    this.refreshConnections()
-                }, { deep: true })
-            })
-    },
-    destroyed() {
-        clearTimeout(this.linkTest.timer)
-        this.allNodeInstances.forEach(nodeInstance => {
-            nodeInstance.$destroy() // We have to manually destroy the mounted nodes as it's not done automatically
-        })
     },
     watch: {
-        hasActiveSelection: function(isActive) {
-            this.showSidebar = isActive || this.showSidebar
+        "selectedFleet.id": {
+            handler(id) {
+                if (id && id !== this.loadedFleet) {
+                    this.load()
+                }
+            },
+            immediate: true,
         },
-        getConnectionList: function() {
-            this.updateWithStore()
-        },
-        "$route.query.link": function() {
-            this.focusLinkFromRoute()
-        },
-        problemsOnly: function(enabled) {
-            try {
-                window.localStorage.setItem(PROBLEMS_ONLY_KEY, enabled ? "1" : "0")
-            } catch (e) {
-                // Not remembered, no harm
-            }
-            this.applyProblemFocus()
-        },
-        problemFocus: function() {
-            if (this.problemsOnly) {
-                this.applyProblemFocus()
+        topologyStamp(stamp, previous) {
+            if (stamp && stamp !== previous) {
+                this.reload()
             }
         },
-        linkTestFinished: function(finished) {
+        routeFocusKey(key) {
+            if (key !== "||||") {
+                this.focusFromRoute()
+            }
+        },
+        // The origin found, changed or picked, or its copy read: the prediction is asked again
+        traceRequest() {
+            this.runTracePrediction()
+        },
+        searchQuery() {
+            this.searchIndex = 0
+            this.searchOpen = true
+        },
+        selectedId(id, previous) {
+            // Back on the overview: where the column was
+            if (!id && previous) {
+                this.$nextTick(() => {
+                    setTimeout(() => {
+                        if (this.$refs.overviewScroll) {
+                            this.$refs.overviewScroll.scrollTop = this.overviewScroll
+                        }
+                    }, 200)
+                })
+            }
+        },
+        linkTestFinished(finished) {
             if (finished) {
                 this.reportLinkTest()
                 this.linkTest.startedAt = null
@@ -683,259 +1697,498 @@ export default {
             }
         },
     },
+    mounted() {
+        document.addEventListener("keydown", this.onKeydown)
+        this.ticker = setInterval(() => { this.now = Date.now() }, 30 * 1000)
+    },
+    beforeDestroy() {
+        document.removeEventListener("keydown", this.onKeydown)
+        clearInterval(this.ticker)
+        clearTimeout(this.linkTest.timer)
+        clearTimeout(this.flowTimer)
+        clearTimeout(this.pendingTimer)
+        this.flushPositions()
+    },
 }
 </script>
 
-
-<style>
-#sidebar-network.b-sidebar {
-    top: calc(54px + 1px);
-    height: calc(100vh - 41px);
-}
-
-/* Sync links: colour and line style tell the health only. Arrowheads take the colour of their line */
-path.link {
-    stroke: var(--link-unknown);
-    stroke-width: 5px;
-    filter: drop-shadow(0px 1px 1px rgba(0, 0, 0, .35));
-    cursor: pointer;
-    transition: stroke-width .1s cubic-bezier(0.22, 0.61, 0.36, 1), opacity .2s ease;
-}
-path.link.link-ok {
-    stroke: var(--link-ok);
-}
-path.link.link-degraded {
-    stroke: var(--link-degraded);
-}
-path.link.link-broken {
-    stroke: var(--link-broken);
-}
-path.link.link-unknown {
-    stroke: var(--link-unknown);
-    stroke-dasharray: 10 9;
-}
-/* Links to servers this fleet does not manage: slightly lighter */
-path.link.unmanaged_server {
-    stroke-width: 4px;
-}
-/* Configured but not used (push, pull and caching off) */
-path.link.link-unused {
-    stroke-width: 2.5px;
-    opacity: .45;
-}
-path.link:hover {
-    stroke-width: 7px;
-    filter: drop-shadow(0px 2px 2px rgba(0, 0, 0, .45));
-}
-path.link.selected {
-    stroke-width: 7px;
-    opacity: 1;
-    filter: drop-shadow(0 0 2px var(--var-color-misp-blue)) drop-shadow(0 0 4px var(--var-color-misp-blue));
-}
-
-path.marker.selected {
-    stroke: #e4e6e7 !important;
-}
-
-.link-badge {
-    overflow: visible;
-    cursor: pointer;
-    transition: opacity .2s ease;
-}
-
-.badge-container {
-    font-family: FontAwesome;
-    padding: 2px 5px;
-    background-color: #ffffffee;
-    border: 1px solid #adb5bd;
-    border-radius: 4px;
-    width: min-content;
-    line-height: calc(24px - 4px - 2px);
-    text-wrap: nowrap;
-    color: #343a40;
-}
-.badge-empty {
-    display: none;
-}
-.badge-icons i {
-    font-size: 0.8em;
-}
-.badge-icons .badge-health {
-    margin-right: 1px;
-    font-size: 0.85em;
-}
-.badge-icons .badge-rules,
-.badge-icons .badge-internal {
-    color: #6c757d;
-}
-.badge-health-broken {
-    color: var(--link-broken);
-}
-.badge-health-degraded {
-    color: var(--link-degraded);
-}
-.badge-health-unknown {
-    color: #6c757d;
-}
-.link-badge.link-broken .badge-container {
-    border-color: var(--link-broken);
-    background-color: #fff6f7ee;
-}
-.link-badge.link-degraded .badge-container {
-    border-color: var(--link-degraded);
-    background-color: #fffaf0ee;
-}
-.link-badge.link-unknown .badge-container {
-    border-style: dashed;
-}
-.link-badge.link-unused {
-    opacity: .6;
-}
-.link-badge.selected .badge-container {
-    box-shadow: 0 0 0 2px #2ca1db66;
-}
-
-/* "Problems only": the rest stays in place, faded, so that the layout does not move */
-path.link.dimmed,
-.link-badge.dimmed,
-foreignObject.nodeFO.dimmed {
-    opacity: .15;
-}
-foreignObject.nodeFO {
-    transition: opacity .2s ease;
-}
-
-/* A node found with the search */
-foreignObject.nodeFO.node-located > div {
-    animation: node-located 1s ease-out 2;
-}
-@keyframes node-located {
-    0% { filter: drop-shadow(0 0 0 rgba(44, 161, 219, 0)); }
-    40% { filter: drop-shadow(0 0 14px rgba(44, 161, 219, .95)); }
-    100% { filter: drop-shadow(0 0 0 rgba(44, 161, 219, 0)); }
-}
-@media (prefers-reduced-motion: reduce) {
-    foreignObject.nodeFO.node-located > div {
-        animation: none;
-        filter: drop-shadow(0 0 10px rgba(44, 161, 219, .95));
-    }
-    path.link, .link-badge, foreignObject.nodeFO {
-        transition: none;
-    }
-}
-</style>
-
 <style scoped>
-
-.network-action-bar {
+.sv-page {
     display: flex;
-    flex-wrap: wrap;
+    height: 100%;
+    min-height: 0;
+    background: #f8f9fb;
+}
+
+.sv-canvas {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+}
+
+/* ---- Floating bar over the top of the canvas */
+.sv-bar {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    right: 12px;
+    z-index: 3;
+    display: flex;
     align-items: center;
-    gap: 0.4rem 0.75rem;
-    max-width: calc(100% - 30px);
-    border-radius: 0.3rem;
+    gap: 12px;
+    padding: 6px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.94);
+    box-shadow: 0 1px 2px rgba(33, 45, 64, 0.06), 0 4px 12px rgba(33, 45, 64, 0.08);
+}
+
+.sv-lenses {
+    display: flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 6px;
+    background: #f1f3f5;
+}
+
+.sv-lens {
+    border: 0;
+    background: transparent;
+    padding: 4px 12px;
+    border-radius: 4px;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: #616263;
+    transition: background 150ms, color 150ms;
+}
+
+.sv-lens.active {
+    background: #29235c;
+    color: #fff;
+}
+
+.sv-lens:disabled {
+    color: #b0b4b8;
+    font-weight: 500;
+    cursor: not-allowed;
+}
+
+.sv-lens i {
+    margin-right: 4px;
+}
+
+.sv-bar-right {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.sv-search {
+    position: relative;
+    width: 240px;
+    min-width: 120px;
+    flex: 0 1 240px;
+}
+
+.sv-search input {
+    padding-left: 28px;
+}
+
+.sv-search-icon {
+    position: absolute;
+    left: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: #9d9d9c;
+    font-size: 0.75rem;
+    pointer-events: none;
+}
+
+.sv-search-results {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    margin: 0;
+    padding: 4px 0;
+    list-style: none;
+    background: #fff;
+    border: 1px solid #dfe1e2;
+    border-radius: 6px;
+    box-shadow: 0 6px 20px rgba(33, 45, 64, 0.14);
+    max-height: 320px;
+    overflow-y: auto;
     z-index: 5;
 }
 
-.action-group {
+.sv-search-results li {
+    display: flex;
+    flex-direction: column;
+    padding: 6px 10px;
+    cursor: pointer;
+    line-height: 1.25;
+}
+
+.sv-search-results li.active {
+    background: #e8f1f8;
+}
+
+.sv-search-label {
+    font-size: 0.8125rem;
+    color: #003a5a;
+    font-weight: 600;
+}
+
+.sv-search-kind {
+    font-size: 0.7rem;
+    color: #616263;
+}
+
+.sv-search-none {
+    padding: 8px 10px;
+    font-size: 0.8125rem;
+    color: #616263;
+}
+
+/* ---- Zoom group, legend: Pivotick's minimap holds the bottom-right corner */
+.sv-hint {
+    position: absolute;
+    top: 64px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 3;
     display: flex;
     align-items: center;
-    gap: 0.25rem;
+    gap: 10px;
+    max-width: calc(100% - 140px);
+    padding: 7px 8px 7px 14px;
+    border-radius: 18px;
+    background: #003a5a;
+    color: #fff;
+    font-size: 0.8125rem;
+    box-shadow: 0 4px 14px rgba(0, 58, 90, 0.28);
 }
 
-.action-group-view {
-    gap: 0.75rem;
-    padding-left: 0.75rem;
-    border-left: 1px solid var(--health-rule);
+.sv-hint-icon {
+    color: #30a1db;
 }
 
-.problems-switch {
-    font-size: 0.85rem;
-    user-select: none;
+.sv-hint kbd {
+    background: rgba(255, 255, 255, 0.16);
+    color: #fff;
+    font-size: 0.6875rem;
+    padding: 1px 5px;
+    box-shadow: none;
 }
 
-.problems-count {
-    display: inline-block;
-    min-width: 1.3rem;
-    margin-left: 0.2rem;
-    padding: 0 0.35rem;
-    border-radius: 0.6rem;
-    background: #eef8f2;
-    color: var(--health-ok-ink);
+.sv-hint-stop {
+    border: 0;
+    border-radius: 12px;
+    padding: 2px 10px;
+    background: #fff;
+    color: #003a5a;
     font-size: 0.75rem;
     font-weight: 600;
-    text-align: center;
-    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    font-family: inherit;
 }
 
-.problems-count.has-problems {
-    background: var(--health-critical-tint);
-    color: var(--health-critical-ink);
+.sv-hint-stop:hover {
+    background: #e8f1f9;
 }
 
-.problems-none {
-    flex-basis: 100%;
+.sv-hint-fade-enter-active,
+.sv-hint-fade-leave-active {
+    transition: opacity 150ms, transform 150ms;
+}
+
+.sv-hint-fade-enter,
+.sv-hint-fade-leave-to {
+    opacity: 0;
+    transform: translate(-50%, -4px);
+}
+
+.sv-zoom {
+    position: absolute;
+    right: 12px;
+    top: 76px;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    border-radius: 6px;
+    background: #fff;
+    box-shadow: 0 1px 2px rgba(33, 45, 64, 0.06), 0 4px 12px rgba(33, 45, 64, 0.08);
+    overflow: hidden;
+}
+
+.sv-zoom button {
+    width: 32px;
+    height: 32px;
+    border: 0;
+    background: #fff;
+    color: #29235c;
     font-size: 0.8rem;
-    color: var(--health-ok-ink);
+    transition: background 150ms;
 }
 
-.network-legend-position {
-    left: 15px;
-    bottom: 15px;
-    z-index: 4;
+.sv-zoom button + button {
+    border-top: 1px solid #eceef0;
 }
 
-@media (max-width: 767.98px) {
-    .action-group-view {
-        flex-wrap: wrap;
-        padding-left: 0;
-        border-left: 0;
-    }
-    .action-group-view >>> .node-search {
-        width: 100%;
-    }
+.sv-zoom button:hover,
+.sv-zoom button:focus-visible {
+    background: #e8f1f8;
 }
 
-.network-container {
-    background-image: linear-gradient(to right, #66666612 1px, transparent 1px), linear-gradient(to bottom, #66666612 1px, transparent 1px);
-    background-size: 20px 20px;
-    background-color: white;
-}
-.network-toolbar {
-    top: 2em;
-    right: 0em;
-    /* max-width: 8em; */
-    border-top-left-radius: 3px;
-    border-bottom-left-radius: 3px;
-    border: rgba(0, 0, 0, 0.125) 1px solid;
-    z-index: 10;
+.sv-legend {
+    position: absolute;
+    left: 12px;
+    bottom: 12px;
+    z-index: 2;
 }
 
-.node text {
-    stroke:#333;
-    cursor:pointer;
+.sv-state {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    max-width: 360px;
+    text-align: center;
+    color: #003a5a;
+    font-size: 0.875rem;
 }
 
-.node circle{
-    stroke:#fff;
-    stroke-width:3px;
-    fill:#555;
+.sv-state-title {
+    font-weight: 700;
+    font-size: 1rem;
+    margin-bottom: 4px;
 }
 
-.right-panel {
-    top: 2em;
-    right: 0;
-    width: 30em;
+.sv-state-text {
+    color: #616263;
 }
 
-.slide-fade-enter-active {
-  transition: all .3s cubic-bezier(0, 0, 0.23, 0.96)
+.sv-state-error .sv-state-title {
+    color: #b52a37;
 }
-.slide-fade-leave-active {
-  transition: all .3s cubic-bezier(0, 0, 0.23, 0.96)
+
+/* ---- The column */
+.sv-column {
+    flex: 0 0 400px;
+    width: 400px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: #fff;
+    border-left: 1px solid #e4e7ec;
 }
-.slide-fade-enter, .slide-fade-leave-to {
-  transform: translateX(10px);
-  opacity: 0;
+
+.sv-column-head {
+    flex: 0 0 auto;
+    padding: 14px 16px 12px;
+    border-bottom: 1px solid #e4e7ec;
+}
+
+.sv-column-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.sv-fleet-name {
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: #29235c;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sv-live {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 8px;
+    border-radius: 10px;
+    font-size: 0.7rem;
+    font-weight: 600;
+}
+
+.sv-live.on {
+    background: #ebf6ef;
+    color: #2a7a49;
+}
+
+.sv-live.off {
+    background: #f1f3f5;
+    color: #616263;
+}
+
+.sv-live-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+}
+
+.sv-column-sub {
+    margin-top: 2px;
+    font-size: 0.8rem;
+    color: #616263;
+    display: flex;
+    gap: 8px;
+}
+
+.sv-reloading {
+    color: #2c649d;
+}
+
+.sv-column-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.sv-column-note {
+    margin: 0;
+    padding: 16px;
+    font-size: 0.8125rem;
+    color: #616263;
+}
+
+/* The column while the map loads */
+.sv-skeleton {
+    display: grid;
+    gap: 10px;
+    padding: 16px;
+}
+
+.sv-skeleton span {
+    display: block;
+    height: 12px;
+    border-radius: 4px;
+    background: linear-gradient(90deg, #eef1f4 25%, #f7f8fa 40%, #eef1f4 55%);
+    background-size: 300% 100%;
+    animation: sv-shimmer 1.4s ease-in-out infinite;
+}
+
+.sv-skeleton .sv-skeleton-block {
+    height: 56px;
+    margin: 6px 0;
+}
+
+.sv-skeleton .w-40 { width: 40%; }
+.sv-skeleton .w-50 { width: 50%; }
+.sv-skeleton .w-60 { width: 60%; }
+.sv-skeleton .w-70 { width: 70%; }
+.sv-skeleton .w-80 { width: 80%; }
+.sv-skeleton .w-90 { width: 90%; }
+
+@keyframes sv-shimmer {
+    from { background-position: 100% 0; }
+    to { background-position: 0 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sv-skeleton span { animation: none; }
+}
+
+/* What the Flow lens traces: an event like this one, or a real event */
+.sv-flow-kinds {
+    display: flex;
+    gap: 2px;
+    margin: 12px 16px 0;
+    padding: 2px;
+    border-radius: 6px;
+    background: #f1f3f5;
+}
+
+.sv-flow-kind {
+    flex: 1 1 0;
+    min-width: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    padding: 5px 8px;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: #616263;
+    white-space: nowrap;
+    transition: background 150ms, color 150ms;
+}
+
+.sv-flow-kind i {
+    margin-right: 4px;
+    font-size: 0.75rem;
+}
+
+.sv-flow-kind:hover:not(.active) {
+    background: #e6eaee;
+    color: #29235c;
+}
+
+.sv-flow-kind.active {
+    background: #fff;
+    color: #1d71b8;
+    box-shadow: 0 1px 2px rgba(33, 45, 64, 0.12);
+}
+
+.sv-flow-kind:focus-visible {
+    outline: 2px solid #30a1db;
+    outline-offset: 1px;
+}
+
+.sv-back {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 16px;
+    border: 0;
+    border-bottom: 1px solid #e4e7ec;
+    background: #f2f7fb;
+    color: #1d71b8;
+    font-size: 0.8125rem;
+    text-align: left;
+    transition: background 150ms;
+}
+
+.sv-back:hover,
+.sv-back:focus-visible {
+    background: #e8f1f8;
+}
+
+.sv-back-key {
+    margin-left: auto;
+    padding: 0 5px;
+    border: 1px solid #c8cdd2;
+    border-radius: 3px;
+    background: #fff;
+    color: #616263;
+    font-size: 0.65rem;
+    box-shadow: none;
+}
+
+/* ---- Column transitions: forward into a selection, back to the overview */
+.sv-forward-enter-active,
+.sv-forward-leave-active,
+.sv-backward-enter-active,
+.sv-backward-leave-active {
+    transition: opacity 160ms, transform 160ms;
+}
+
+.sv-forward-enter,
+.sv-backward-leave-to {
+    opacity: 0;
+    transform: translateX(16px);
+}
+
+.sv-forward-leave-to,
+.sv-backward-enter {
+    opacity: 0;
+    transform: translateX(-16px);
 }
 </style>

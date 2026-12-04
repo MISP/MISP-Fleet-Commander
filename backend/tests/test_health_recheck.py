@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from test_flow_config import EMPTY_FLOW_ANSWERS
 from test_fleet_queries import caps, misp, supportAnswer  # noqa: F401
 from test_fleet_queries import fleet as query_fleet  # noqa: F401
 from test_saved_queries import countAnswer, published, runs, runSaved, watched  # noqa: F401
@@ -91,6 +92,7 @@ def fakeMisp(monkeypatch, answers):
 
 
 REFRESH_ANSWERS = {
+    **EMPTY_FLOW_ANSWERS,
     "/servers/serverSettings/diagnostics/light:1": SNAPSHOT["query_result"]["serverSettings"],
     "/users/view/me": SNAPSHOT["query_result"]["serverUser"],
     "/servers/index": [],
@@ -106,7 +108,7 @@ def test_every_rule_says_what_a_recheck_reads():
     ensure_rules_loaded()
     special = {"auth_failed": "connection", "unreachable": "connection", "slow": "connection",
                "outdated": "connection", "sync_link": "link", "saved_query": "saved_query",
-               "organisation_mismatch": "organisations"}
+               "organisation_mismatch": "organisations", "sg_gap": "map"}
     for registered in RULES:
         if registered.name == "stale":
             assert (registered.recheck_of("connection"), registered.recheck_of("snapshot")) == ("connection", "refresh")

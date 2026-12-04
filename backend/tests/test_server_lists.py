@@ -51,6 +51,35 @@ def test_fleet_list_carries_what_lists_show(client, auth_headers, listed):
     assert len(json.dumps(info)) * 10 < len(json.dumps(snapshot))
 
 
+def test_fleet_list_is_what_each_server_dumped_on_its_own_gave(client, auth_headers, listed, db):
+    """The list reads every server's light copy, connection test and watched time at once: the same answer as dumping
+    each server with its whole snapshot, then lightening it"""
+    from application import redisModel
+    from application.DBModels import Server
+    from application.marshmallowSchemas import lightServerInfo, serversSchema
+    user, fleet, server, snapshot = listed
+    redisModel.saveServerStatus(server.uuid, {"version": "3.0.0", "_latency": 0.1, "timestamp": 5})
+    redisModel.setServerWatchedTimestamp(server.uuid)
+    bare = Server(name="bare", url="https://bare.test", authkey="k" * 40, fleet_id=fleet.id, user_id=user.id)
+    older = Server(name="older", url="https://older.test", authkey="k" * 40, fleet_id=fleet.id, user_id=user.id)
+    db.session.add_all([bare, older])
+    db.session.commit()
+    # Stored before snapshots had copies
+    redisModel.redisClient.set(f"{redisModel.KEY_SERVER_INFO}:{older.uuid}", json.dumps(snapshot))
+
+    expected = serversSchema.dump(Server.query.filter_by(fleet_id=fleet.id).all())
+    for entry in expected:
+        entry["server_info"] = lightServerInfo(entry["server_info"])
+    response = client.get(f"/servers/index/{fleet.id}", headers=auth_headers(user))
+    assert response.status_code == 200
+    listed = response.get_json()
+    assert listed == json.loads(json.dumps(expected))
+    byName = {entry["name"]: entry for entry in listed}
+    assert byName["bare"]["server_info"] is None and byName["older"]["server_info"]["light"] is True
+    assert byName[server.name]["connection_status"]["version"] == "3.0.0"
+    assert isinstance(byName[server.name]["watched_timestamp"], int)
+
+
 def test_server_page_gets_the_full_snapshot(client, auth_headers, listed):
     user, _, server, snapshot = listed
     response = client.get(f"/servers/queryInfo/{server.id}", headers=auth_headers(user))

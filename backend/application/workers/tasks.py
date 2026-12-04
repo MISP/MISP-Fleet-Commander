@@ -172,6 +172,13 @@ def checkBaselineTask(server_ids):
     baselineDrift.checkServers(loadServers(server_ids), backgroundRefreshSettings()["max_concurrency"])
 
 
+@huey_app.task(priority=4)
+def topologyNoticeTask(fleet_id):
+    """Tell the owner of a fleet that its Strategic View changed, once its servers' data has settled"""
+    from application.models import topology as topologyModel
+    topologyModel.notice(fleet_id, socketioEmitter)
+
+
 ###
 ### SCHEDULER
 ###

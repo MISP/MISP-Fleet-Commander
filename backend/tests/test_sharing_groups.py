@@ -11,8 +11,8 @@ UUID_ACME = "5c1a1b2c-0000-4000-8000-000000000002"
 UUID_CIRCL = "55f6ea5e-2c60-40e5-964f-47a8950d210f"
 UUID_OTHER = "5c1a1b2c-0000-4000-8000-000000000099"
 
-INDEX = "/sharing_groups/index"
-PASSIVE = "/sharing_groups/index/true"
+INDEX = "/sharing_groups/index/limit:9999"
+PASSIVE = "/sharing_groups/index/true/limit:9999"
 ORG_INDEX = "/organisations/index/scope:all"
 BASEURL = "/servers/getSetting/MISP.baseurl"
 
@@ -174,6 +174,17 @@ def test_listing_ignores_a_failing_passive_index(fleet, misp, model):
     misp["answers"][("misp-a", INDEX)] = index(sg(1, SG, "Alpha"))
     misp["answers"][("misp-a", PASSIVE)] = Answer(404, {"message": "Not found"})
     assert [g["name"] for g in model.sharingGroupsOf(a)["sharing_groups"]] == ["Alpha"]
+
+
+def test_listing_asks_for_every_group(fleet, misp, model):
+    """MISP pages the index, 60 groups by default, even for API clients: a server with more lost the rest"""
+    a = fleet["servers"][0]
+    groups = [sg(i, f"5c1a1b2c-0000-4000-8000-{i:012d}", f"Group {i:03d}") for i in range(1, 71)]
+    misp["answers"][("misp-a", "/sharing_groups/index")] = index(*groups[:60])
+    misp["answers"][("misp-a", "/sharing_groups/index/true")] = index()
+    misp["answers"][("misp-a", INDEX)] = index(*groups)
+    misp["answers"][("misp-a", PASSIVE)] = index()
+    assert len(model.sharingGroupsOf(a)["sharing_groups"]) == 70
 
 
 def test_index_endpoint_caches_until_refreshed(client, auth_headers, fleet, misp, make_user):

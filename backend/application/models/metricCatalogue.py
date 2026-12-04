@@ -387,6 +387,28 @@ def parseApiActivity(answer, own: Optional[OwnAccount] = None, syncRoles: Option
     return {'api_requests_24h': total}
 
 
+def syncOrgActivity(answer, own: Optional[OwnAccount], syncRoles: frozenset) -> list:
+    """The requests of the sync users' keys in `APIActivityWidget` (MISP 2.5 and 3), summed per organisation:
+    `[{uuid, name, requests_24h, keys}]`, busiest first. Organisations only, like the rest of this module: no key, no
+    email. MISP gives each key row its owner's `org`; rows of older versions only name it in `meta`
+    (`key ab01 · ORGNAME · Role`)"""
+    orgs = {}
+    for row in _rows(answer):
+        if row.get('type') != 'user' or _isOwnKeyRow(row, own) or _keyKind(row, syncRoles) != 'sync':
+            continue
+        org = row.get('org') if isinstance(row.get('org'), dict) else {}
+        name = str(org.get('name') or '').strip()
+        if not name:
+            parts = [part.strip() for part in str(row.get('meta') or '').split(' · ')]
+            name = parts[-2] if len(parts) >= 3 else ''
+        uuid = str(org.get('uuid') or '').strip().lower() or None
+        entry = orgs.setdefault(uuid or f'name:{name.casefold()}',
+                                {'uuid': uuid, 'name': name, 'requests_24h': 0, 'keys': 0})
+        entry['requests_24h'] += _badge(row)
+        entry['keys'] += 1
+    return sorted(orgs.values(), key=lambda entry: (-entry['requests_24h'], entry['name'].casefold()))
+
+
 WIDGET_URL = '/dashboards/renderWidget/0/exportjson:1'
 
 

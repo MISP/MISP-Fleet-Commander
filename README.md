@@ -16,7 +16,8 @@ With MISP Fleet Commander, you can diagnose, configure, update, and monitor MISP
 - **Monitor server health** and collect real-time metrics.
 - **Perform batch API operations** across servers.
 - **Drag-and-drop plugin support**, integrated directly into the UI.
-- **Visualize sync links and topologies** with the *Strategic View*.
+- **See where your data flows** with the *Strategic View*: a map of the sync links between your servers, where an event would go and where it stops, what leaves the servers you manage, and where a real event actually is.
+- **Connect servers from the map**: draw a link between two servers you manage to set up sync between them (a dedicated sync user and its key on one side, the entry on the other, the organisations both need), after seeing what it would carry; remove a link the same way, seeing first what it would stop.
 - **Quickly enroll new servers** via a browser extension.
 - **Built-in usage monitoring**: metric history and charts for every server, with no extra service to run, and a Prometheus endpoint for existing setups.
 - Designed for **flexibility** and ease of use.
@@ -134,6 +135,8 @@ pip install --no-deps vendor/mispql
 python -m pytest
 ```
 
+The Strategic View's data-flow predictions can also be checked against real MISP instances: `backend/tests/live/` wires three MISPs of its own (a Docker Compose lab), publishes events and compares where they land with what the engine predicted. It is opt-in and not part of the suite above; see `backend/tests/live/README.md`. Its performance on a fleet of a hundred servers is checked the same way, opt-in: `backend/tests/perf/` builds such a fleet and times the map on the server and in the browser (see `backend/tests/perf/README.md`).
+
 The web UI's helpers and store modules have unit tests (Vitest, in `web/tests/unit/`), and the UI is linted:
 
 ```bash
@@ -196,7 +199,7 @@ It works from other origins than the one serving the UI, so the API endpoints it
             <img src="documentation/screenshots/batch-api.png" alt="Batch API modal">
         </td>
         <td>
-            Strategic View page displaying how inter-connected are servers in the selected fleet
+            Strategic View: the fleet's data-flow map, here tracing where an event published on one server goes and where it stops
             <img src="documentation/screenshots/strategic-view.png" alt="Strategic view page">
         </td>
     </tr>

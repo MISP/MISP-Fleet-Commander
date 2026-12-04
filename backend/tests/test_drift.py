@@ -43,7 +43,7 @@ CONTENT_ANSWERS = {
     "/galaxies/index": GALAXIES,
     "/objectTemplates/index/all": TEMPLATES,
     "/organisations/index/scope:all": ORGANISATIONS,
-    "/sharing_groups/index": SHARING_GROUPS,
+    "/sharing_groups/index/limit:9999": SHARING_GROUPS,
 }
 
 
@@ -335,6 +335,8 @@ def test_full_refresh_lists_the_content_rules_need(fleet, client, auth_headers, 
         "/users/statistics": {"stats": {}},
         **CONTENT_ANSWERS,
     }
+    from test_flow_config import EMPTY_FLOW_ANSWERS
+    answers = {**EMPTY_FLOW_ANSWERS, **answers}
     requested = []
 
     async def fakeFetcher(server, urls, timeout=300):
@@ -375,7 +377,7 @@ def test_reference_server_lists_settings_and_content(fleet, client, auth_headers
     body = client.get(f"/baselines/reference/{beta.id}", headers=headers).get_json()
     assert body["server"]["id"] == beta.id and body["version"] == "3.0.0" and body["unavailable"] is None
     assert requested == [(beta.id, ["/taxonomies/index", "/galaxies/index", "/objectTemplates/index/all",
-                                    "/organisations/index/scope:all", "/sharing_groups/index"], 30)]
+                                    "/organisations/index/scope:all", "/sharing_groups/index/limit:9999"], 30)]
     settings = {entry["name"]: entry for entry in body["settings"]}
     assert settings["MISP.live"]["type"] == "boolean" and settings["MISP.live"]["server_specific"] is False
     assert settings["MISP.baseurl"]["server_specific"] is True

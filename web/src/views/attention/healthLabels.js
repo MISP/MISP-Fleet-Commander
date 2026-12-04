@@ -11,6 +11,7 @@ export const CATEGORY_LABELS = {
     version: "Version",
     workers: "Workers",
     sync: "Sync",
+    sharing_groups: "Sharing groups",
     services: "Services",
     config: "Configuration",
     freshness: "Freshness",
@@ -38,6 +39,7 @@ export const RULE_LABELS = {
     baseline_drift: "Baseline drift",
     organisation_mismatch: "Organisation mismatches",
     saved_query: "Saved queries",
+    sg_gap: "Sharing group gaps",
 }
 
 // What a recheck reads again, by the issue's `recheck`: the button's tooltip, and what the row says meanwhile
@@ -49,6 +51,10 @@ export const RECHECK_META = {
     organisations: {
         title: "List the organisations again on the servers involved",
         running: "Listing the organisations of the servers involved…",
+    },
+    map: {
+        title: "Refresh this server's data and the Strategic View's findings, then check again",
+        running: "Refreshing the server's data and the map's findings…",
     },
 }
 
@@ -93,9 +99,27 @@ export function actionMeta(action) {
             return { label: "Open baseline", icon: "fas fa-ruler-combined" }
         case "open_saved_query":
             return { label: "Open saved query", icon: "fas fa-bookmark" }
+        case "open_map":
+            return { label: "Show on map", icon: "fas fa-satellite-dish" }
         default:
             return null
     }
+}
+
+// Where "Show on map" goes: the issue's fleet on the Strategic View, its link or server selected, its finding
+// highlighted, or its organisation's conflict in the Organisations lens (`issue.map`: {fleet_id, link?, node?, finding?,
+// org?})
+export function mapRoute(place) {
+    if (!place || place.fleet_id === undefined || place.fleet_id === null) {
+        return null
+    }
+    const query = {}
+    for (const name of ["link", "node", "finding", "org"]) {
+        if (place[name]) {
+            query[name] = String(place[name])
+        }
+    }
+    return { name: "strategicView", params: { fleet_id: place.fleet_id }, query }
 }
 
 export function countsText(counts) {

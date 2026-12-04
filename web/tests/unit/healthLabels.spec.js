@@ -3,7 +3,7 @@ import { RECHECK_META, recheckMeta, titlesText } from "@/views/attention/healthL
 
 describe("recheck wording", () => {
     it("says what each kind of recheck reads again, a refresh when the kind is unknown", () => {
-        expect(Object.keys(RECHECK_META).sort()).toEqual(["connection", "link", "organisations", "refresh", "saved_query"])
+        expect(Object.keys(RECHECK_META).sort()).toEqual(["connection", "link", "map", "organisations", "refresh", "saved_query"])
         expect(recheckMeta("connection").title).toBe("Test the connection again")
         expect(recheckMeta("saved_query").running).toBe("Running the saved query on this server…")
         expect(recheckMeta(undefined)).toBe(RECHECK_META.refresh)

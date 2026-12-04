@@ -4,8 +4,8 @@ import pytest
 
 @pytest.fixture()
 def world(db, make_user):
-    """alice and bob are regular users with a fleet, a server, a pinned entry and a setting each; root is an admin"""
-    from application.DBModels import Fleet, Server, PinList, UserSettings
+    """alice and bob are regular users with a fleet, a server and a setting each; root is an admin"""
+    from application.DBModels import Fleet, Server, UserSettings
     created = []
     data = {"root": make_user("root@test.local", is_admin=True)}
     for name in ("alice", "bob"):
@@ -14,13 +14,12 @@ def world(db, make_user):
         db.session.add(fleet)
         db.session.commit()
         server = Server(name=f"{name}-misp", url=f"https://{name}.test", authkey="K" * 40, fleet_id=fleet.id, user_id=user.id)
-        pin = PinList(model="Event", uuid=f"00000000-0000-0000-0000-00000000000{1 if name == 'alice' else 2}", user_id=user.id)
         setting = UserSettings(user_id=user.id, name="Plugins.enabled_plugins")
         setting.value = []
-        db.session.add_all([server, pin, setting])
+        db.session.add_all([server, setting])
         db.session.commit()
-        data[name] = {"user": user, "fleet": fleet, "server": server, "pin": pin, "setting": setting}
-        created += [setting, pin, server, fleet]
+        data[name] = {"user": user, "fleet": fleet, "server": server, "setting": setting}
+        created += [setting, server, fleet]
     yield data
     for model in created:
         db.session.delete(model)
@@ -35,9 +34,9 @@ def call(client, auth_headers):
 
 
 def ids(world):
-    a, b = world["alice"], world["bob"]
-    return {"aServer": a["server"].id, "aFleet": a["fleet"].id, "aPin": a["pin"].id, "aSetting": a["setting"].id,
-            "aUser": a["user"].id, "bPin": b["pin"].id, "root": world["root"].id}
+    a = world["alice"]
+    return {"aServer": a["server"].id, "aFleet": a["fleet"].id, "aSetting": a["setting"].id,
+            "aUser": a["user"].id, "root": world["root"].id}
 
 
 ADMIN_ONLY = [
@@ -84,7 +83,6 @@ def test_admin_routes_work_for_admins(world, call):
     ("get", "/user-settings/view/{aSetting}", None),
     ("post", "/user-settings/edit", {"id": "{aSetting}", "value": ["x"]}),
     ("post", "/user-settings/delete/{aSetting}", None),
-    ("post", "/pinlists/delete/{aPin}", None),
 ])
 def test_cannot_reach_resources_of_another_user(world, call, method, url, body):
     response = call(world["bob"]["user"], method, fill(url, world), fill(body, world))
@@ -98,20 +96,6 @@ def test_cannot_add_servers_to_the_fleet_of_another_user(world, call, db):
                     {"name": "intruder", "url": "https://x.test", "authkey": "K" * 40})
     assert response.status_code == 404
     assert Server.query.filter_by(name="intruder").first() is None
-
-
-def test_pinlist_actions_only_target_own_servers(world, call, monkeypatch):
-    import application.models.pinlists as pinlistsModel
-    requests = []
-    monkeypatch.setattr(pinlistsModel, "mispPostRequest", lambda server, *a, **k: requests.append(server.id) or {})
-    monkeypatch.setattr(pinlistsModel, "mispGetRequest", lambda server, *a, **k: requests.append(server.id) or {})
-    monkeypatch.setattr(pinlistsModel, "batchRequest", lambda reqs: [requests.append(r["server"].id) for r in reqs] and [])
-    bob = world["bob"]["user"]
-    for url in ["/pinlists/publishEventOnServer/{aServer}/{bPin}", "/pinlists/refreshServerEntry/{aServer}/{bPin}",
-                "/pinlists/deleteFromServer/{aServer}/{bPin}", "/pinlists/deleteFromServers/{aFleet}/{bPin}",
-                "/pinlists/refreshAllServers/{aFleet}/{bPin}"]:
-        call(bob, "post", fill(url, world))
-    assert world["alice"]["server"].id not in requests
 
 
 def test_self_service(world, call, db):

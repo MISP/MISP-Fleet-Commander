@@ -151,10 +151,25 @@ def checkOrganisations(user, server, issue) -> List[dict]:
     return failed
 
 
+def checkMap(user, server, issue) -> None:
+    """A full refresh, then the findings of the Strategic View of the owner's fleets computed again here: the rules
+    that read them (a sharing group's gap) would otherwise answer from those of before, until the change notice that
+    the refresh schedules recomputes them a few seconds later"""
+    from application.models import topology
+    checkRefresh(user, server, issue)
+    db.session.expire_all()
+    redisModel.markTopologyComputing(user.id)
+    try:
+        topology.refreshFleets(user)
+    finally:
+        redisModel.clearTopologyComputing(user.id)
+
+
 CHECKS = {
     "connection": checkConnection,
     "refresh": checkRefresh,
     "link": checkLink,
     "saved_query": checkSavedQuery,
     "organisations": checkOrganisations,
+    "map": checkMap,
 }

@@ -11,31 +11,6 @@ const getters = {
     connectionCount: state => {
         return state.all.length
     },
-    getConnectionList: state => {
-        return state.all
-    },
-    // server_id -> {total, unused, ok, degraded, broken, unknown, worst}: health of the server's outgoing links.
-    // Unused links are counted apart: nothing depends on them
-    linkHealthBySource: state => {
-        const bySource = {}
-        state.all.forEach(link => {
-            const sourceID = link.source && link.source.id
-            if (sourceID === undefined) {
-                return
-            }
-            const entry = bySource[sourceID] || (bySource[sourceID] = { ...emptyLinkCounts(), worst: null })
-            entry.total += 1
-            if (link.health && link.health.disabled) {
-                entry.unused += 1
-            } else {
-                entry[(link.health && link.health.level) || "unknown"] += 1
-            }
-        })
-        Object.values(bySource).forEach(entry => {
-            entry.worst = LINK_LEVELS.find(level => entry[level] > 0) || null
-        })
-        return bySource
-    },
     // server_id -> { outgoing, incoming }: its links, and the links of the other managed servers that lead to it
     linksOfServer: (state, getters, rootState, rootGetters) => (serverID) => {
         const serversByUUID = rootGetters["servers/serversByUUID"]
@@ -71,10 +46,6 @@ export function managedTarget(link, serversByUUID, serversByURL) {
 
 // Most severe first
 export const LINK_LEVELS = ["broken", "degraded", "unknown", "ok"]
-
-export function emptyLinkCounts() {
-    return { total: 0, unused: 0, ok: 0, degraded: 0, broken: 0, unknown: 0 }
-}
 
 export function isProblemLink(link) {
     const health = link.health || {}
@@ -175,15 +146,20 @@ const mutations = {
         })
         state.all = connections
     },
+    // Replaces the link, or adds it when not loaded yet (the Strategic View fetches only the links it shows)
     setConnection(state, connection) {
+        if (!connection || connection.vid === undefined) {
+            return
+        }
         for (let i = 0; i < state.all.length; i++) {
             if (state.all[i].vid == connection.vid) {
                 // keep the row expanded when its data is refreshed
                 connection._showDetails = state.all[i]._showDetails
                 Vue.set(state.all, i, connection)
-                break
+                return
             }
         }
+        state.all.push(connection)
     },
 }
 

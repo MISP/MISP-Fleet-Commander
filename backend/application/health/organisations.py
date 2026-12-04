@@ -127,13 +127,15 @@ def organisationMismatch(state, ctx):
     server = state.server
     if getattr(server, "fleet_id", None) is None:
         return
-    from application.models import organisationDigests
-    if not organisationDigests.hasDigest(server):
-        return
+    # Read once per fleet: whether this server's organisations were listed is in it (no question to Redis per server)
     fleet = findingsFor(ctx, server)
+    if server.id not in fleet["compared"]:
+        return
     names = fleet["servers"]
     for uuid, found in sorted(fleet["findings"].get(server.id, {}).items(),
                               key=lambda item: ((item[1].get("name") or "").lower(), item[0])):
         finding = mismatchFinding(uuid, found, names)
         if finding is not None:
+            # The Strategic View's Organisations lens, on the conflict this organisation is in
+            finding.map = {"fleet_id": server.fleet_id, "org": uuid}
             yield finding

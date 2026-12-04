@@ -486,6 +486,8 @@ def test_full_refresh_publishes_health_once_everything_is_saved(monkeypatch, fle
         "/users/registrations": [],
         "/users/statistics": {"stats": {}},
     }
+    from test_flow_config import EMPTY_FLOW_ANSWERS
+    answers = {**EMPTY_FLOW_ANSWERS, **answers}
     seenAtPublish = []
 
     async def fakeFetcher(server, urls, timeout=300):

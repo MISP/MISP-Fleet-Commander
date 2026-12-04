@@ -255,9 +255,11 @@ def editOrganisation(server, orgId: int, changes: dict) -> None:
 
 # Sharing groups, by UUID, lowercased
 
-SHARING_GROUP_INDEX = ('/sharing_groups/index', 'SharingGroup', 'sharing groups')
+# MISP pages both indexes, 60 groups by default, even for API clients: every group is asked for, up to the most it
+# gives in one page
+SHARING_GROUP_INDEX = ('/sharing_groups/index/limit:9999', 'SharingGroup', 'sharing groups')
 # Older MISPs leave inactive groups out of the index above and list them here; MISP 3 lists every group in both
-SHARING_GROUP_PASSIVE_INDEX = '/sharing_groups/index/true'
+SHARING_GROUP_PASSIVE_INDEX = '/sharing_groups/index/true/limit:9999'
 # The MISP instance itself in a group's servers
 LOCAL_INSTANCE = 0
 

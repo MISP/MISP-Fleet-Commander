@@ -174,13 +174,13 @@ def create_app():
         from application.controllers.fleets import BPfleet
         from application.controllers.plugins import BPplugins
         from application.controllers.instance import BPinstance
-        from application.controllers.pinLists import BPpinLists
         from application.controllers.serverManagement import BPserverManagement
         from application.controllers.health import BPhealth
         from application.controllers.jobs import BPjobs
         from application.controllers.queries import BPqueries
         from application.controllers.baselines import BPbaselines
         from application.controllers.prometheus import BPprometheus
+        from application.controllers.topology import BPtopology
         from application.controllers.appHealth import BPappHealth
         from application.controllers.websocket import registerListeners as registerWSListeners
 
@@ -189,7 +189,6 @@ def create_app():
         flaskApp.register_blueprint(BPserver)
         flaskApp.register_blueprint(BPfleet)
         flaskApp.register_blueprint(BPplugins)
-        flaskApp.register_blueprint(BPpinLists)
         flaskApp.register_blueprint(BPinstance)
         flaskApp.register_blueprint(BPserverManagement)
         flaskApp.register_blueprint(BPhealth)
@@ -197,6 +196,7 @@ def create_app():
         flaskApp.register_blueprint(BPqueries)
         flaskApp.register_blueprint(BPbaselines)
         flaskApp.register_blueprint(BPprometheus)
+        flaskApp.register_blueprint(BPtopology)
         flaskApp.register_blueprint(BPappHealth)
         registerWSListeners()
 

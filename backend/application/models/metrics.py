@@ -270,7 +270,8 @@ def backfillLogins(target: Target, now: int, own: Optional[catalogue.OwnAccount]
 
 def fetchServerMetrics(target: Target, logins: LoginState, interval_seconds: int, now: Optional[int] = None) -> dict:
     """Read every source of one server. Runs outside the database session: MISP requests and parsing only.
-    {values, errors, logins}. A server that does not answer the first request is not asked anything else.
+    {values, errors, logins, sync_orgs}: `sync_orgs` (None when unknown) are the sync users' requests per organisation
+    (see `metricCatalogue.syncOrgActivity`), which the Strategic View shows. A server that does not answer the first request is not asked anything else.
 
     Fleet Commander's own account is read once the server answers. A source that leaves its activity out gives
     nothing when that account could not be read: its figure would count Fleet Commander's requests this once. The
@@ -279,6 +280,7 @@ def fetchServerMetrics(target: Target, logins: LoginState, interval_seconds: int
     now = int(time.time()) if now is None else now
     values, errors, answered = {}, [], False
     own, ownError = None, None
+    syncOrgs = None
     for index, source in enumerate(catalogue.SOURCES):
         answer = request(target, source)
         error = answerError(answer)
@@ -303,6 +305,8 @@ def fetchServerMetrics(target: Target, logins: LoginState, interval_seconds: int
                         errors.append(f'{source.label}: sync requests could not be told apart, the roles could not '
                                       f'be read ({rolesError})')
                 parsed = source.parse(answer, own, syncRoles)
+                if syncRoles is not None:
+                    syncOrgs = catalogue.syncOrgActivity(answer, own, syncRoles)
             else:
                 parsed = source.parse(answer)
             for key, value in parsed.items():
@@ -313,6 +317,7 @@ def fetchServerMetrics(target: Target, logins: LoginState, interval_seconds: int
         'values': values,
         'errors': errors,
         'logins': readLogins(target, logins, interval_seconds, now, own) if answered else None,
+        'sync_orgs': syncOrgs,
     }
 
 
@@ -425,6 +430,8 @@ def collect(servers: list, interval_seconds: int, max_concurrency: int, onCollec
                 db.session.rollback()
                 print(f'Could not store the metrics of server {server.id}: {e}')
                 continue
+            if result.get('sync_orgs') is not None:
+                redisModel.saveServerSyncOrgs(server.uuid, result['sync_orgs'])
             collected.append((server, state))
             if onCollected is not None:
                 onCollected(server, state)

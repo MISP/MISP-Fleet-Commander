@@ -15,6 +15,8 @@ from application.models.jobUnits import execute
 from application.models.jobs import UnitResult
 
 DEFAULT_MAX_CONCURRENCY = 5
+# Kinds whose servers depend on each other: the job is one sequential run of their own, which records every result
+ORCHESTRATED = ('sync_link',)
 CANCEL_FLAG_TTL = 7 * 86400  # A flag outlives any job; it is removed when the job ends
 
 
@@ -72,6 +74,22 @@ def runUnit(app, kind: str, job_id: str, result_id: int, server_id: int, params:
         return result_id, unit, started, time.time()
 
 
+def runOrchestrated(job: Job, params: dict, onProgress) -> None:
+    """An orchestrated kind's run. A cancel asked before it starts leaves every server out; once started it runs to its
+    end (its writes depend on each other)"""
+    if cancelRequested(job.id):
+        for row in job.results:
+            if row.status == 'pending':
+                jobModel.recordResult(row, 'cancelled', summary='Cancelled before it started')
+                safeEmit(onProgress, job, progressPayload(job, row))
+        return
+    from application.models import syncLinkJob
+    syncLinkJob.run(job, params, emit=onProgress)
+    for row in job.results:  # Never left pending, whatever happened
+        if row.status == 'pending':
+            jobModel.recordResult(row, 'error', summary='Not run')
+
+
 def run(job_id: str, emitter=None, max_concurrency: Optional[int] = None) -> Optional[Job]:
     """Run a queued job to its end. Returns None when there is nothing to run (unknown job, or not queued: a task
     delivered twice does not run the job twice)"""
@@ -89,6 +107,13 @@ def run(job_id: str, emitter=None, max_concurrency: Optional[int] = None) -> Opt
     onDone = getattr(emitter, 'job_done', None)
     safeEmit(getattr(emitter, 'job_started', None), job)
     app = current_app._get_current_object()
+
+    if kind in ORCHESTRATED:
+        runOrchestrated(job, params, onProgress)
+        jobModel.finish(job, cancelled=any(row.status == 'cancelled' for row in job.results))
+        clearCancel(job.id)
+        safeEmit(onDone, job)
+        return job
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as pool:
         futures = {}

@@ -8,6 +8,13 @@ import pytest
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
+# The live validation harness runs against MISP instances of its own (see live/README.md): collected only when
+# `MFC_LIVE_LAB` names its lab
+collect_ignore = [] if os.environ.get("MFC_LIVE_LAB") else ["live"]
+# The performance checks build a fleet of a hundred servers (see perf/README.md): collected only when `MFC_PERF` is set
+if not os.environ.get("MFC_PERF"):
+    collect_ignore.append("perf")
+
 
 @pytest.fixture(scope="session")
 def app(tmp_path_factory):
@@ -31,6 +38,10 @@ def app(tmp_path_factory):
     from application.workers import tasks
     flaskApp = tasks.flaskApp
     flaskApp.config["TESTING"] = True
+    # Saving a snapshot schedules a Strategic View notice on the workers' queue: never from the tests, which record
+    # them where they matter
+    import application.models.topology as topologyModel
+    topologyModel.scheduleNotice = lambda fleet_id, delay=topologyModel.NOTICE_DELAY: None
     with flaskApp.app_context():
         application.db.create_all()
         yield flaskApp

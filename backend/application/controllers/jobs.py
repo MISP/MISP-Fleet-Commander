@@ -1,6 +1,7 @@
 from flask import Blueprint, jsonify, request
 
 from application.controllers.instance import token_required
+import application.models.eventTrace as eventTrace
 import application.models.jobs as jobModel
 import application.models.userJobs as userJobs
 
@@ -72,7 +73,8 @@ def index(user):
 @token_required
 def view(user, job_id):
     try:
-        return jsonify(jobModel.serializeJob(userJobs.getForUser(user, job_id), withResults=True))
+        job = userJobs.getForUser(user, job_id)
+        return jsonify(eventTrace.forViewer(jobModel.serializeJob(job, withResults=True), job, user))
     except userJobs.JobError as e:
         return errorResponse(e)
 

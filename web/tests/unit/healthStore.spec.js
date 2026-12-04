@@ -39,6 +39,18 @@ describe("severity helpers", () => {
         expect(issues.sort(compareIssues).map(i => i.id)).toEqual(["a", "b", "c"])
     })
 
+    it("puts what cuts the most off first within a severity, never above a worse severity", () => {
+        const cuts = (targets, sources = 1) => ({ impact: { targets: Array(targets).fill({}), sources: Array(sources).fill({}) } })
+        const issues = [
+            issue("old", 1, "critical", { first_seen: 1 }),
+            issue("one", 1, "critical", { first_seen: 50, ...cuts(1) }),
+            issue("wide", 1, "critical", { first_seen: 90, ...cuts(1, 4) }),
+            issue("many", 1, "critical", { first_seen: 99, ...cuts(3) }),
+            issue("warning", 1, "warning", { first_seen: 1, ...cuts(9) }),
+        ]
+        expect(issues.sort(compareIssues).map(i => i.id)).toEqual(["many", "wide", "one", "old", "warning"])
+    })
+
     it("breaks ties on the ID as plain text, like the backend", () => {
         const issues = [issue("drift:1:9", 1, "info"), issue("drift:1:10", 1, "info"), issue("Drift:1:2", 1, "info")]
         expect(issues.sort(compareIssues).map(i => i.id)).toEqual(["Drift:1:2", "drift:1:10", "drift:1:9"])
