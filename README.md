@@ -14,7 +14,11 @@ With MISP Fleet Commander, you can diagnose, configure, update, and monitor MISP
 
 - **Create and organize fleets** of MISP servers.
 - **Monitor server health** and collect real-time metrics.
-- **Perform batch API operations** across servers.
+- **See what needs attention** across every fleet: broken or degraded sync links, drift from the fleet's baseline, organisations the servers disagree on, pending account requests; acknowledge issues alone or in bulk, recheck one on demand.
+- **Keep a fleet consistent with baselines**: rules for settings, taxonomies, galaxies, object templates, organisations, sharing groups and version, presets and saved baselines, a drift matrix, and drift fixed as a job.
+- **Ask many servers one [MispQL](https://github.com/MISP/MispQL) query**, read the answers side by side, or keep it and run it on a schedule.
+- **Administer organisations and sharing groups** across a fleet: how each one stands on every server, and copies made in one click.
+- **Perform batch API operations** across servers, run as jobs with live progress, history and retry.
 - **Drag-and-drop plugin support**, integrated directly into the UI.
 - **See where your data flows** with the *Strategic View*: a map of the sync links between your servers, where an event would go and where it stops, what leaves the servers you manage, and where a real event actually is.
 - **Connect servers from the map**: draw a link between two servers you manage to set up sync between them (a dedicated sync user and its key on one side, the entry on the other, the organisations both need), after seeing what it would carry; remove a link the same way, seeing first what it would stop.
