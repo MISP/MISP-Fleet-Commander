@@ -1,6 +1,7 @@
 <template>
     <b-card no-body>
-        <b-tabs pills card vertical>
+        <PluginsOffHint v-if="actionPlugins.length === 0" text="No action plugin is on."></PluginsOffHint>
+        <b-tabs v-else pills card vertical>
             <b-tab
                 v-for="plugin in actionPlugins"
                 v-bind:key="plugin.id"
@@ -25,11 +26,13 @@
 <script>
 import { mapGetters } from "vuex"
 import pluginAction from "@/views/servers/elements/pluginAction.vue"
+import PluginsOffHint from "@/components/ui/pluginElements/PluginsOffHint.vue"
 
 export default {
     name: "pluginActions",
     components: {
         pluginAction,
+        PluginsOffHint,
     },
     props: {
         server_id: {

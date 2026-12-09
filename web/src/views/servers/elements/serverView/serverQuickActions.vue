@@ -56,6 +56,12 @@
                     </b-button>
                 </b-overlay>
             </template>
+            <PluginsOffHint
+                v-if="quickActionPlugins.length === 0"
+                inline
+                class="ml-1"
+                text="No quick action plugin is on."
+            ></PluginsOffHint>
         </div>
     </div>
 </template>
@@ -64,10 +70,12 @@
 import Vue from "vue"
 import { mapState, mapGetters } from "vuex"
 import pluginAPI from "@/api/plugins"
+import PluginsOffHint from "@/components/ui/pluginElements/PluginsOffHint.vue"
 
 export default {
     name: "ServerQuickActions",
     components: {
+        PluginsOffHint,
     },
     props: {
         server: {

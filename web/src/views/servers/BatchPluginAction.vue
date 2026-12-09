@@ -15,7 +15,12 @@
         ></JobRunPanel>
 
         <b-card no-body>
-            <b-tabs pills card vertical>
+            <PluginsOffHint
+                v-if="actionPlugins.length === 0"
+                text="No action plugin is on."
+                @navigate="$bvModal.hide(modalId)"
+            ></PluginsOffHint>
+            <b-tabs v-else pills card vertical>
                 <b-tab
                     v-for="plugin in actionPlugins"
                     v-bind:key="plugin.id"
@@ -48,6 +53,7 @@
 import { mapState, mapGetters } from "vuex"
 import JobRunPanel from "@/components/jobs/JobRunPanel.vue"
 import pluginActionForm from "@/components/ui/pluginElements/pluginActionForm.vue"
+import PluginsOffHint from "@/components/ui/pluginElements/PluginsOffHint.vue"
 import jobRunner from "@/helpers/jobRunnerMixin"
 
 // The action runs as a job: the modal can be closed while it runs, its results stay here and on the job page
@@ -56,6 +62,7 @@ export default {
     components: {
         JobRunPanel,
         pluginActionForm,
+        PluginsOffHint,
     },
     mixins: [jobRunner],
     props: {

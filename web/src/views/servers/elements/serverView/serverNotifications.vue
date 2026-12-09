@@ -15,7 +15,8 @@
             </div>
         </h6>
         <div class="p-1">
-            <b-tabs card v-if="notificationPlugins.length > 0">
+            <PluginsOffHint v-if="notificationPlugins.length === 0" text="No notification plugin is on."></PluginsOffHint>
+            <b-tabs card v-else>
                 <b-tab
                     v-for="plugin in notificationPlugins"
                     v-bind:key="plugin.id"
@@ -121,11 +122,13 @@
 <script>
 import { mapState, mapGetters } from "vuex"
 import jsonViewer from "@/components/ui/elements/jsonViewer.vue"
+import PluginsOffHint from "@/components/ui/pluginElements/PluginsOffHint.vue"
 
 export default {
     name: "ServerNotifications",
     components: {
-        jsonViewer
+        jsonViewer,
+        PluginsOffHint,
     },
     props: {
         server: {
