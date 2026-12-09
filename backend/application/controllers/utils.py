@@ -192,11 +192,12 @@ def mispPostRequest(server, url, data={}, rawResponse=False, nocache=True, timeo
     except Exception as e:
         return { "error": "Exception " + str(e) }
 
-def mispRawRequest(server, method, url, data=None, timeout=None, max_bytes=None):
+def mispRawRequest(server, method, url, data=None, timeout=None, max_bytes=None, allow_redirects=True):
     """MISP's response to a request whatever its HTTP status, never from the cache; on a transport failure, the same
     error dict as the other helpers. For callers that read MISP's refusals themselves (complex queries).
     With `max_bytes`, the body is read up to that size: a larger one is dropped, giving
-    `{"error": …, "too_large": True}`"""
+    `{"error": …, "too_large": True}`. Without `allow_redirects`, a redirect is the response: MISP redirects to its
+    own base URL, which MFC may not reach under that name"""
     headers = {
         "Authorization": server.authkey,
         "Accept": "application/json",
@@ -205,7 +206,8 @@ def mispRawRequest(server, method, url, data=None, timeout=None, max_bytes=None)
     try:
         response = getRequestPSession().request(method, urljoin(server.url, url), json=data, headers=headers,
                                                 verify=(not getattr(server, 'skip_ssl', True)),
-                                                timeout=mispTimeout(timeout), stream=max_bytes is not None)
+                                                timeout=mispTimeout(timeout), stream=max_bytes is not None,
+                                                allow_redirects=allow_redirects)
         if max_bytes is not None and not readCapped(response, max_bytes):
             return {"error": f"The answer is larger than {sizeText(max_bytes)}", "too_large": True}
         return response

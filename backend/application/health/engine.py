@@ -47,6 +47,8 @@ class Finding:
     action: Optional[dict] = None
     # Where the Strategic View shows it: `{fleet_id, link?, node?, finding?, org?}`
     map: Optional[dict] = None
+    # What fixes it from MFC: a plugin's quick action, run on the issue's server (see `pluginFix`)
+    fix: Optional[dict] = None
 
 
 @dataclass
@@ -68,6 +70,7 @@ class Issue:
     impact: Optional[dict] = None
     map: Optional[dict] = None
     recheck: str = "refresh"
+    fix: Optional[dict] = None
 
     def to_dict(self) -> dict:
         return {
@@ -86,6 +89,7 @@ class Issue:
             "impact": plain_copy(self.impact),
             "map": plain_copy(self.map),
             "recheck": self.recheck,
+            "fix": plain_copy(self.fix),
         }
 
 
@@ -288,8 +292,19 @@ def _runRules(rules: Iterable[Rule], state: ServerState, ctx: Context) -> List[I
                 action=finding.action,
                 map=finding.map,
                 recheck=registered.recheck_of(subject),
+                fix=finding.fix,
             ))
     return issues
+
+
+def pluginFix(plugin_id: str, label: str) -> Optional[dict]:
+    """A fix by the quick action of plugin `plugin_id`, when that plugin is loaded. The UI offers it to the users who
+    enabled the plugin: plugins run for those users only"""
+    import application
+    plugin = next((plugin for plugin in application.loadedPlugins or [] if plugin.get("id") == plugin_id), None)
+    if plugin is None or not plugin.get("features", {}).get("quickAction"):
+        return None
+    return {"plugin": plugin_id, "plugin_name": plugin.get("name") or plugin_id, "label": label}
 
 
 def is_blocking(issue: Issue) -> bool:

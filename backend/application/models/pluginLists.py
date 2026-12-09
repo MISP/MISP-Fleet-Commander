@@ -1,5 +1,5 @@
-"""What a plugin acting on a server's content offers to pick: the taxonomies, galaxies or object templates the target
-servers have now, listed from each of them. Each server ships its own copy of these libraries, pinned to its MISP
+"""What a plugin acting on a server's content offers to pick: the taxonomies, galaxies, object templates or warninglists
+the target servers have now, listed from each of them. Each server ships its own copy of these libraries, pinned to its MISP
 version and possibly with its own additions, and the action looks every item up on the server it runs on: what the
 servers list is what can be acted on.
 
@@ -34,7 +34,24 @@ def kinds() -> Dict[str, Kind]:
         'taxonomy': Kind(mispOps.TAXONOMY_INDEX, taxonomyList, ('enabled', 'disabled')),
         'galaxy': Kind(mispOps.GALAXY_INDEX, galaxyList, ('enabled', 'disabled')),
         'object_template': Kind(mispOps.OBJECT_TEMPLATE_INDEX, templateList, ('active', 'inactive')),
+        'warninglist': Kind(mispOps.WARNINGLIST_INDEX, warninglistList, ('enabled', 'disabled')),
     }
+
+
+WARNINGLIST_CATEGORIES = {'false_positive': 'False positives', 'known': 'Known identifiers'}
+
+
+def warninglistCategory(category: str) -> str:
+    return WARNINGLIST_CATEGORIES.get(category) or category.replace('_', ' ').capitalize()
+
+
+def warninglistList(records: list) -> list:
+    """Warninglists by name, grouped by category. Custom lists (made on a server) have names of their own: they show
+    for the servers holding them"""
+    from application.models.baselineReference import byLabel, item
+    return byLabel([item(key, warninglist['name'], warninglist['enabled'], warninglist['description'],
+                         warninglistCategory(warninglist['category']))
+                    for key, warninglist in mispOps.parseWarninglists(records).items()])
 
 
 @dataclass

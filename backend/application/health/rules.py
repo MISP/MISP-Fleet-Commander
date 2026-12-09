@@ -5,9 +5,11 @@ Actions tell the UI what to offer next to an issue:
 - `{"kind": "edit_server"}`: open the server's edit form (URL, API key);
 - `{"kind": "open_tab", "target": "diagnostic" | "connections" | "profile"}`: open the server at that tab;
 - `{"kind": "open_misp", "path": "/users/registrations"}`: open that page of the MISP instance itself.
+
+A fix (`Finding.fix`) is offered besides: a plugin's quick action that solves the issue on the server itself.
 """
 
-from application.health.engine import Finding, rule, section_error
+from application.health.engine import Finding, pluginFix, rule, section_error
 from application.health.links import classify_link, latest_release_for
 from application.health.versions import format_version, how_far_behind, parse_version
 
@@ -39,6 +41,9 @@ SYNC_LINK_ISSUES = {
     "degraded": ("warning", "Degraded sync link to"),
     "unknown": ("info", "Untested sync link to"),
 }
+
+# Plugins whose quick action fixes an issue (`Finding.fix`)
+RESTART_DEAD_WORKERS = "restart-dead-workers"
 
 TEST_CONNECTION = {"kind": "test_connection"}
 REFRESH = {"kind": "refresh"}
@@ -216,7 +221,7 @@ def workersDead(state, ctx):
             severity = "critical" if dead == total else "warning"
             yield Finding(severity, f"Dead `{name}` workers", f"{dead} of {total} workers are not running.",
                           subject=name, evidence={"queue": name, "dead": dead, "total": total},
-                          action=openTab("diagnostic"))
+                          action=openTab("diagnostic"), fix=pluginFix(RESTART_DEAD_WORKERS, "Restart dead workers"))
 
 
 @rule("jobs_backlog", "workers")
