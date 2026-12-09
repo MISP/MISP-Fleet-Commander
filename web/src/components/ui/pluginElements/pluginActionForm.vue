@@ -78,12 +78,13 @@
                     v-else-if="param.type == 'checkbox'"
                     :id="`input-${i}`"
                     v-model="formData[param.key]"
+                    stacked
                 >
                     <b-form-checkbox
                         v-for="option, j in param.options"
                         :key="`${plugin.id}-${param.key}-${j}`"
                         :value="option.value"
-                    >option.text</b-form-checkbox>
+                    >{{ option.text }}</b-form-checkbox>
                 </b-form-checkbox-group>
 
                 <b-form-textarea
@@ -135,6 +136,15 @@ import pluginAPI from "@/api/plugins"
 
 function plural(count, noun) {
     return `${count} ${noun}${count === 1 ? "" : "s"}`
+}
+
+// Pickers and checkboxes hold lists. A plugin may tick or pick some by default (`default_value`)
+function initialValue(param) {
+    const many = param.type == 'picker' || param.type == 'checkbox'
+    if (param.default_value !== undefined) {
+        return many && Array.isArray(param.default_value) ? [...param.default_value] : param.default_value
+    }
+    return many ? [] : null
 }
 
 export default {
@@ -259,7 +269,7 @@ export default {
                 if (param.key in this.formData) {
                     return
                 }
-                Vue.set(this.formData, param.key, param.type == 'picker' ? [] : null)
+                Vue.set(this.formData, param.key, initialValue(param))
             })
         },
         fetchParameters() {
