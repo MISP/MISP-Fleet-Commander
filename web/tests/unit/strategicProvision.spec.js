@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
     connectionCheck, createdEntry, defaultForm, edgeOfMechanism, endCheck, gainSentence, isProposalEdge, jobRows, listNames, lossSentence,
     outsideSentence, pickerChoices, planRequest, proposalEdges, proposalView, removable, removalView, setupMechanism, setupPhase, stillLines,
+    syncable,
 } from "@/views/strategicView/map/provisionModel"
 
 const ENDS = {
@@ -157,5 +158,14 @@ describe("removing", () => {
         expect(removable({ kind: "sync_user", owner: "server:1", inferred: true }, index)).toBe(false)
         expect(removable({ kind: "push", owner: "server:1" }, index)).toBe(false)
         expect(removable({ kind: "push", link_id: "3", owner: "uuid:x" }, index)).toBe(false)
+    })
+    it("offers to pull or push now where that direction is on in our entry", () => {
+        expect(syncable({ kind: "push", link_id: "3", owner: "server:1", events: true }, index)).toBe(true)
+        expect(syncable({ kind: "pull", link_id: "3", owner: "server:3", events: true }, index)).toBe(true)
+        // A push that only carries sightings, an unused entry, an external server's entry, a sync user
+        expect(syncable({ kind: "push", link_id: "3", owner: "server:1", events: false }, index)).toBe(false)
+        expect(syncable({ kind: "push", link_id: "3", owner: "server:1", events: true, disabled: true }, index)).toBe(false)
+        expect(syncable({ kind: "pull", link_id: "3", owner: "uuid:x", events: true }, index)).toBe(false)
+        expect(syncable({ kind: "sync_user", owner: "server:1", events: true }, index)).toBe(false)
     })
 })

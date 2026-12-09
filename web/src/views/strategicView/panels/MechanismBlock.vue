@@ -26,8 +26,8 @@
             <span v-for="chip in chips" :key="chip">{{ chip }}</span>
         </div>
 
-        <div v-if="isLink" class="testrow">
-            <span class="muted">{{ testedLabel }}</span>
+        <div v-if="isLink" :class="['testrow', { 'with-sync': canSync }]">
+            <span class="muted tested">{{ testedLabel }}</span>
             <button
                 type="button"
                 class="btn btn-sm btn-outline-secondary"
@@ -36,6 +36,15 @@
                 @click="runTest"
             >
                 <i :class="['fas', testing ? 'fa-circle-notch fa-spin' : 'fa-redo-alt']" aria-hidden="true"></i> Test
+            </button>
+            <button
+                v-if="canSync"
+                type="button"
+                class="btn btn-sm btn-outline-primary"
+                :title="`${meta.label} now, on ${ownerLabel}`"
+                @click="openSync"
+            >
+                <i :class="['fas', meta.icon]" aria-hidden="true"></i> {{ meta.label }} now
             </button>
             <button
                 v-if="canRemove"
@@ -157,6 +166,8 @@
                 <tr v-if="activity"><th>Last 24 h</th><td>{{ activity }}</td></tr>
             </table>
         </div>
+
+        <SyncNowModal v-if="syncRequest" :request="syncRequest" @close="syncRequest = null"></SyncNowModal>
     </div>
 </template>
 
@@ -174,8 +185,9 @@ import moment from "moment"
 import { agoLabel, linkTestMixin } from "@/helpers/linkHealth"
 import LevelPill from "./LevelPill.vue"
 import { activityLine } from "../map/boundaryModel"
-import { MECHANISM_META, alsoLabel, mechanismSentence, rulesCount } from "./panelHelpers"
-import { removable } from "../map/provisionModel"
+import { MECHANISM_META, alsoLabel, mechanismSentence, nodeLabel, rulesCount } from "./panelHelpers"
+import { removable, syncable } from "../map/provisionModel"
+import SyncNowModal from "@/components/sync/SyncNowModal.vue"
 
 const MATCHED_BY = {
     server_id: "the link the sync user is tied to",
@@ -188,6 +200,7 @@ export default {
     mixins: [linkTestMixin],
     components: {
         LevelPill,
+        SyncNowModal,
         connectionStatus,
         ConnectionLocalVersion,
         ConnectionRemoteVersion,
@@ -214,6 +227,8 @@ export default {
             saveInProgress: false,
             // The link's connection details, fetched when its details open: "loading", "missing" or "" (asked)
             connectionFetch: "",
+            // What the pull / push now dialog runs (SyncNowModal's `request`); null when closed
+            syncRequest: null,
         }
     },
     computed: {
@@ -226,6 +241,13 @@ export default {
         // A push or pull of an entry on a server we manage (a link to an external server included: our entry)
         canRemove() {
             return removable(this.mechanism, this.index)
+        },
+        // Pull / push now: this direction is on in an entry of a server we manage
+        canSync() {
+            return syncable(this.mechanism, this.index)
+        },
+        ownerLabel() {
+            return nodeLabel(this.index, this.mechanism.owner)
         },
         domId() {
             return String(this.mechanism.id).replace(/[^A-Za-z0-9_-]/g, "_")
@@ -373,6 +395,19 @@ export default {
         runTest() {
             this.testLink(this.ownerServerId, this.mechanism.link_id)
         },
+        openSync() {
+            const m = this.mechanism
+            // The entry's other end: where a push goes, where a pull comes from
+            const remoteKey = m.owner === this.edge.from ? this.edge.to : this.edge.from
+            this.syncRequest = {
+                serverId: Number(this.ownerServerId),
+                serverName: this.ownerLabel,
+                linkId: Number(m.link_id),
+                linkName: m.link_name || nodeLabel(this.index, remoteKey),
+                remoteName: nodeLabel(this.index, remoteKey),
+                direction: m.kind,
+            }
+        },
         submitConnectionForm() {
             const payload = {
                 server_id: this.ownerServerId,
@@ -418,8 +453,11 @@ export default {
 .since i { margin-right: 4px; }
 .flags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
 .flags span { font-size: 0.6875rem; padding: 0 8px; border-radius: 10px; background: #eef1f5; color: #495057; line-height: 1.7; }
-.testrow { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
-.testrow .btn { padding: 0 8px; font-size: 0.75rem; line-height: 1.7; }
+.testrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 12px; }
+.testrow .btn { padding: 0 8px; font-size: 0.75rem; line-height: 1.7; white-space: nowrap; }
+.tested { white-space: nowrap; }
+/* Four controls don't fit the panel's width beside the test time: it takes a line of its own */
+.testrow.with-sync .tested { flex-basis: 100%; }
 .testrow .remove { border-color: transparent; }
 .testrow .remove:hover, .testrow .remove:focus { border-color: #dc3545; }
 .muted { color: #6c757d; font-size: 0.75rem; }

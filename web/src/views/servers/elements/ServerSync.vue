@@ -41,6 +41,17 @@
                         <div class="link-side">
                             <span class="tested-at" :title="row.testedTitle">{{ row.testedLabel }}</span>
                             <button
+                                v-for="direction in row.syncable"
+                                :key="direction"
+                                type="button"
+                                class="btn btn-outline-primary sync-button"
+                                :title="syncTitle(row, direction, group.incoming)"
+                                @click="openSync(row, direction, group.incoming)"
+                            >
+                                <i :class="['fas', direction === 'pull' ? 'fa-download' : 'fa-upload']" aria-hidden="true"></i>
+                                {{ direction === "pull" ? "Pull" : "Push" }}
+                            </button>
+                            <button
                                 type="button"
                                 class="btn btn-outline-secondary test-button"
                                 :disabled="row.testing || serverTesting(row.sourceID)"
@@ -180,6 +191,9 @@
                 <p class="activity-footnote" :title="activityReadTitle">{{ activityFootnote }}</p>
             </template>
         </section>
+
+        <!-- Kept mounted once closed: a run that ends later still reloads the activity -->
+        <SyncNowModal :request="syncRequest" @close="syncRequest = null" @finished="loadActivity(true)"></SyncNowModal>
     </div>
 </template>
 
@@ -189,6 +203,7 @@ import moment from "moment"
 import api from "@/api/servers"
 import { LINK_LEVEL_META as LEVEL_META, agoLabel, linkTestMixin } from "@/helpers/linkHealth"
 import { LINK_LEVELS as LEVEL_ORDER } from "@/store/modules/connections"
+import SyncNowModal from "@/components/sync/SyncNowModal.vue"
 
 const PULL_COUNTERS = [
     ["events", "event", "events"],
@@ -212,6 +227,7 @@ function plural(count, one, many) {
 
 export default {
     name: "ServerSync",
+    components: { SyncNowModal },
     mixins: [linkTestMixin],
     props: {
         server_id: {
@@ -228,6 +244,8 @@ export default {
             connectionsError: false,
             reloadTimer: null,
             testAllAskedAt: null,
+            // What the pull / push now dialog runs (SyncNowModal's `request`); null when closed
+            syncRequest: null,
             SPARK_BAR,
             SPARK_HEIGHT,
         }
@@ -359,6 +377,8 @@ export default {
                 versions = `remote ${test.remoteVersion}`
             }
             const hasUser = Boolean(user.email)
+            const push = health.push !== undefined ? Boolean(health.push) : Boolean(remote.push)
+            const pull = health.pull !== undefined ? Boolean(health.pull) : Boolean(remote.pull)
             return {
                 key: `${serverID}-${remoteID}`,
                 remoteID,
@@ -371,8 +391,13 @@ export default {
                 name: remote.name || remote.url || `#${remoteID}`,
                 url: remote.url || "",
                 urlLabel: (remote.url || "").replace(/^https?:\/\//, ""),
-                push: health.push !== undefined ? Boolean(health.push) : Boolean(remote.push),
-                pull: health.pull !== undefined ? Boolean(health.pull) : Boolean(remote.pull),
+                // The connection's name in its server's MISP
+                entryName: remote.name || remote.url || `#${remoteID}`,
+                push,
+                pull,
+                // What can run now on it
+                // (in the order of the flow chips)
+                syncable: ["push", "pull"].filter(direction => (direction === "pull" ? pull : push) && !health.disabled),
                 versions,
                 user: hasUser ? user.email : null,
                 userTitle: hasUser ? `Remote user: ${user.email}${user.role_name ? ` (${user.role_name})` : ""}, sync permission ${user.sync_flag ? "on" : "off"}` : "",
@@ -427,6 +452,25 @@ export default {
                 lastFailureTitle: data.last_failure ? `Last failure ${moment.unix(data.last_failure).format("LLL")}` : "",
                 lastSuccessLabel: data.last_success ? `OK ${this.ago(data.last_success)}` : "OK",
                 lastSuccessTitle: data.last_success ? `Last success ${moment.unix(data.last_success).format("LLL")}` : "",
+            }
+        },
+        serverName(serverID) {
+            const server = this.servers[serverID]
+            return (server && server.name) || `Server #${serverID}`
+        },
+        syncTitle(row, direction, incoming) {
+            const verb = direction === "pull" ? "pull from" : "push to"
+            return incoming ? `Have ${row.name} ${verb} this server now` : `${verb.charAt(0).toUpperCase()}${verb.slice(1)} ${row.name} now`
+        },
+        // An outgoing row is this server's connection; an incoming one, another server's connection pointing here
+        openSync(row, direction, incoming) {
+            this.syncRequest = {
+                serverId: Number(row.sourceID),
+                serverName: incoming ? row.name : this.serverName(this.server_id),
+                linkId: Number(row.remoteID),
+                linkName: row.entryName,
+                remoteName: incoming ? this.serverName(this.server_id) : row.name,
+                direction,
             }
         },
         testAllLinks() {
@@ -764,6 +808,22 @@ export default {
     line-height: 1;
     border-radius: 0.2rem;
     background: #fff;
+}
+
+.sync-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35em;
+    height: 1.9em;
+    padding: 0 0.55em;
+    font-size: 0.85em;
+    line-height: 1;
+    border-radius: 0.2rem;
+    white-space: nowrap;
+}
+
+.sync-button i {
+    font-size: 0.9em;
 }
 
 .test-button:hover:not(:disabled) {

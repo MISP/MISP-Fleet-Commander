@@ -367,3 +367,9 @@ export function removable(mechanism, index) {
     const owner = index && index.nodes ? index.nodes.get(mechanism.owner) : null
     return Boolean(owner && (owner.kind === "managed" || owner.kind === "other_fleet"))
 }
+
+// A push or pull that can run now: an entry of a server we manage, with that direction on (`events`: a push that only
+// carries sightings, or an unused entry, has it off)
+export function syncable(mechanism, index) {
+    return removable(mechanism, index) && Boolean(mechanism.events) && !mechanism.disabled
+}
