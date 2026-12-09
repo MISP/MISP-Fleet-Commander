@@ -58,7 +58,7 @@
                 </template>
                 <span v-else class="fix-hint">
                     <i class="fas fa-wrench mr-1" aria-hidden="true"></i>Can be fixed from here once the
-                    <router-link :to="{ name: 'home' }" class="fix-hint-link">{{ issue.fix.plugin_name }}</router-link>
+                    <router-link :to="{ name: 'home', query: { plugin: issue.fix.plugin } }" class="fix-hint-link">{{ issue.fix.plugin_name }}</router-link>
                     plugin is enabled.
                 </span>
             </div>

@@ -26,10 +26,14 @@
                 </div>
             </div>
             <div class="row">
-                <div class="col">
+                <div class="col-12 col-lg-6">
                     <Fleet class="mt-3"></Fleet>
+                    <div class="d-flex flex-wrap mt-2" style="gap: 0.25rem;">
+                        <FleetWatchingStatusBadge></FleetWatchingStatusBadge>
+                        <MonitoringStatusBadge></MonitoringStatusBadge>
+                    </div>
                 </div>
-                <div class="col">
+                <div class="col-12 col-lg-6">
                     <PluginIndex class="mt-3"></PluginIndex>
                 </div>
             </div>
@@ -43,6 +47,8 @@ import Layout from "@/components/layout/Layout.vue"
 import Fleet from "@/views/fleets/index.vue"
 import PluginIndex from "@/views/plugins/PluginIndex.vue"
 import HealthOverview from "@/components/health/HealthOverview.vue"
+import MonitoringStatusBadge from "@/components/ui/elements/MonitoringStatusBadge.vue"
+import FleetWatchingStatusBadge from "@/components/ui/elements/FleetWatchingStatusBadge.vue"
 
 export default {
     name: "TheHome",
@@ -51,6 +57,8 @@ export default {
         Fleet,
         PluginIndex,
         HealthOverview,
+        MonitoringStatusBadge,
+        FleetWatchingStatusBadge,
     },
 }
 </script>
