@@ -185,6 +185,20 @@ def editConnection(user, server_id, remote_server_id):
     return jsonify(unit.response)
 
 
+@BPserver.route('/servers/syncNow/<int:server_id>/<int:link_id>', methods=['POST'])
+@token_required
+def syncNow(user, server_id, link_id):
+    """Pull or push now on the server's sync connection `link_id`: `{direction: pull | push, technique, event?}`
+    (techniques in `models/syncNow.py`). 202 with the queued `sync_now` job"""
+    import application.models.jobs as jobModel
+    import application.models.syncNow as syncNowModel
+    try:
+        job = syncNowModel.create(user, server_id, link_id, request.get_json(silent=True))
+    except syncNowModel.SyncNowError as e:
+        return jsonify({'error': e.message}), e.status
+    return jsonify({'job_id': job.id, 'job': jobModel.serializeJob(job, withResults=True)}), 202
+
+
 @BPserver.route('/servers/testConnection/<int:server_id>', methods=['GET'])
 @token_required
 def ping_server(user, server_id):

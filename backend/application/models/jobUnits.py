@@ -211,6 +211,11 @@ def eventTraceUnit(server: Server, params: dict) -> UnitResult:
     return eventTrace.unit(server, params)
 
 
+def syncNowUnit(server: Server, params: dict) -> UnitResult:
+    from application.models import syncNow
+    return syncNow.unit(server, params)
+
+
 EXECUTORS: Dict[str, Callable[[Server, dict], UnitResult]] = {
     'plugin_action': pluginActionUnit,
     'plugin_quick_action': pluginQuickActionUnit,
@@ -222,6 +227,7 @@ EXECUTORS: Dict[str, Callable[[Server, dict], UnitResult]] = {
     'sharing_group_copy': sharingGroupCopyUnit,
     'mispql_query': mispqlQueryUnit,
     'event_trace': eventTraceUnit,
+    'sync_now': syncNowUnit,
 }
 # Executors that keep data under their job's ID (a query's rows), and so are given it
 WITH_JOB_ID = ('mispql_query',)
