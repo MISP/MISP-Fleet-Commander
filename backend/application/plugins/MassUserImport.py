@@ -15,6 +15,7 @@ class MassUserImport(BasePlugin):
     name = 'Mass User Import'
     description = 'Allow to quickly import many users'
     icon = 'fas fa-users'
+    category = 'Users & organisations'
     action_parameters = [
         PluginResponse.genActionParameter('payload', 'textarea', 'Users CSV', 'One user per line: email,password,organisation,role. An empty password lets MISP generate one. Organisation and role by name or UUID, looked up on each server (an ID is the same number everywhere, but rarely the same organisation); empty for MISP\'s defaults. A first line `email,…` is skipped.', 'email,password,organisation,role'),
         PluginResponse.genActionParameter('notify', 'select', 'Notify the users', 'MISP emails each new user their credentials: its email must be set up.', None, [

@@ -33,6 +33,7 @@ class UpdateLibraries(BasePlugin):
     name = 'Update Libraries'
     description = "Load the taxonomies, galaxies, object templates, warninglists and noticelists found on each server's disk, as MISP's update buttons do"
     icon = 'fas fa-book'
+    category = 'Libraries'
     action_parameters = [LIBRARIES_PARAMETER]
 
     def action(self, server: Server, data: Optional[dict] = None) -> PluginResponse:

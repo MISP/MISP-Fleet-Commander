@@ -8,6 +8,7 @@ class UserRegistration(BasePlugin):
     name = 'User Registration'
     description = 'Display the list of open user registration'
     icon = 'fas fa-user-plus'
+    category = 'Users & organisations'
     _default_severity = PluginNotification.Severity.MEDIUM
 
     def notifications(self, server: Server, data: Optional[dict] = {}) -> PluginResponse:

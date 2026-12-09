@@ -18,7 +18,8 @@ def taxonomyPicker(options: list) -> dict:
 class ToggleTaxonomy(BasePlugin):
     name = 'Toggle Taxonomy'
     description = 'Allow to enable or disable the selected taxonomy'
-    icon = 'fas fa-toggle-off'
+    icon = 'fas fa-tags'
+    category = 'Libraries'
     action_parameters = [STATUS, taxonomyPicker([])]
 
     def actionParameters(self, servers: List[Server]) -> dict:

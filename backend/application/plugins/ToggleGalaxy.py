@@ -17,7 +17,8 @@ def galaxyPicker(options: list) -> dict:
 class ToggleGalaxy(BasePlugin):
     name = 'Toggle Galaxy'
     description = 'Allow to enable or disable the selected galaxy'
-    icon = 'fas fa-toggle-off'
+    icon = 'fas fa-earth-americas'
+    category = 'Libraries'
     action_parameters = [STATUS, galaxyPicker([])]
 
     def actionParameters(self, servers: List[Server]) -> dict:

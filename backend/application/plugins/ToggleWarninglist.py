@@ -19,6 +19,7 @@ class ToggleWarninglist(BasePlugin):
     name = 'Toggle Warninglist'
     description = 'Enable or disable warninglists, picked from the lists the servers hold'
     icon = 'fas fa-list-check'
+    category = 'Libraries'
     action_parameters = [STATUS, warninglistPicker([])]
 
     def actionParameters(self, servers: List[Server]) -> dict:

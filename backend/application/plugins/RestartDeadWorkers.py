@@ -17,6 +17,7 @@ class RestartDeadWorkers(BasePlugin):
     name = 'Restart Dead Workers'
     description = 'Restart the background workers MISP reports dead, then check that they run again'
     icon = 'fas fa-heart-pulse'
+    category = 'Server state'
     quickActionName = 'Restart dead workers'
     quickActionIcon = 'heart-pulse'
     quickActionVariant = 'outline-primary'

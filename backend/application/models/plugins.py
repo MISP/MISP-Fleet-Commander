@@ -140,6 +140,8 @@ class BasePlugin:
     name = 'Unamed plugin'
     description = ''
     icon = 'fas fa-plugin'
+    # The group the plugin is listed under on the home page
+    category = 'Other'
     abstract_class = False
     disabled = False
     action_parameters = []

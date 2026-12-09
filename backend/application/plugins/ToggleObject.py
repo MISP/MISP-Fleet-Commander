@@ -19,7 +19,8 @@ def templatePicker(options: list) -> dict:
 class ToggleObject(BasePlugin):
     name = 'Toggle Object Template'
     description = 'Allow to activate or deactivate the selected object templates'
-    icon = 'fas fa-toggle-off'
+    icon = 'fas fa-cubes'
+    category = 'Libraries'
     action_parameters = [STATUS, templatePicker([])]
 
     def actionParameters(self, servers: List[Server]) -> dict:
