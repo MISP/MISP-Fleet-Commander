@@ -287,7 +287,7 @@ def enabledFor(loadedPlugins: list, user_id: int) -> list:
 
 
 def notEnabledMessage(plugin) -> str:
-    return f"Plugin `{plugin['name']}` is not enabled: enable it on the Plugins page first"
+    return f"Plugin `{plugin['name']}` is not enabled: turn it on from the home page first"
 
 def getAllIndexValues(loadedPlugins: list, servers: List[Server]) -> dict:
     indexValues = defaultdict(dict)

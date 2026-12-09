@@ -31,7 +31,7 @@ describe("fix outcome", () => {
     })
 
     it("reads a refused request, and never says nothing", () => {
-        expect(fixOutcome({ status: "fail", data: {}, error: ["Plugin `Restart Dead Workers` is not enabled: enable it on the Plugins page first"] }).ok).toBe(false)
+        expect(fixOutcome({ status: "fail", data: {}, error: ["Plugin `Restart Dead Workers` is not enabled: turn it on from the home page first"] }).ok).toBe(false)
         expect(fixOutcome({ message: "Unknown job" })).toEqual({ ok: false, text: "Unknown job" })
         expect(fixOutcome(undefined)).toEqual({ ok: false, text: "The fix could not run." })
         expect(fixOutcome({ status: "success", data: {} })).toEqual({ ok: true, text: "Done." })

@@ -5,7 +5,7 @@ import uuid
 
 import pytest
 
-NOT_ENABLED = "Plugin `Fake` is not enabled: enable it on the Plugins page first"
+NOT_ENABLED = "Plugin `Fake` is not enabled: turn it on from the home page first"
 
 
 class FakePlugin:
