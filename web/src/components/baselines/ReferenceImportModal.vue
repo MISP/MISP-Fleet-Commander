@@ -156,6 +156,7 @@ const SHOWN = 200
 const SECTION_LABELS = {
     setting: "Settings",
     taxonomy_enabled: "Taxonomies",
+    warninglist_enabled: "Warninglists",
     galaxy_enabled: "Galaxies",
     object_template_active: "Object templates",
     organisation: "Organisations",

@@ -167,7 +167,7 @@ def runJob(job_id):
 
 @huey_app.task(priority=3)
 def checkBaselineTask(server_ids):
-    """List again the taxonomies, galaxies and object templates the servers' baseline rules need"""
+    """List again the taxonomies, warninglists, galaxies and object templates the servers' baseline rules need"""
     from application.models import baselineDrift
     baselineDrift.checkServers(loadServers(server_ids), backgroundRefreshSettings()["max_concurrency"])
 

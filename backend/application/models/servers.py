@@ -318,8 +318,8 @@ async def fetchServerInfoAsync(server, clientSocketEmitterUpdateFuns):
         '/servers/index',
         '/users/registrations',
     ]
-    # Taxonomies, galaxies, object templates, organisations or sharing groups, when the fleet's baseline has rules
-    # about them
+    # Taxonomies, warninglists, galaxies, object templates, organisations or sharing groups, when the fleet's baseline
+    # has rules about them
     contentPlan = baselineDrift.contentPlanOfFleet(server.fleet_id)
     contentUrls, organisationIndex = contentRequests(server, contentPlan)
     # Sharing groups, blocklists, sync roles and users: what the data flow of the Strategic View reads

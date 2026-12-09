@@ -392,7 +392,16 @@ export default {
             if (this.form.type === "taxonomy_enabled") {
                 return "Namespace, e.g. tlp"
             }
+            if (this.form.type === "warninglist_enabled") {
+                return "Name, e.g. List of known IPv4 public DNS resolvers"
+            }
             return "Search by name, or paste its UUID"
+        },
+        keyNoun() {
+            if (this.form.type === "taxonomy_enabled") {
+                return "namespace"
+            }
+            return this.form.type === "warninglist_enabled" ? "name" : "UUID"
         },
         keyDescription() {
             if (this.editing) {
@@ -406,7 +415,7 @@ export default {
                 if (this.isItem) {
                     return `${section.error}.`
                 }
-                return `${section.error}. You can still type the ${this.form.type === "taxonomy_enabled" ? "namespace" : "UUID"}.`
+                return `${section.error}. You can still type the ${this.keyNoun}.`
             }
             return null
         },
@@ -461,8 +470,11 @@ export default {
             }
             const on = this.form.type === "object_template_active" ? "active" : "enabled"
             const off = this.form.type === "object_template_active" ? "inactive" : "disabled"
+            // A warninglist's key is its name lowercased: the field shows the name as MISP writes it, and the rule is
+            // saved with it lowercased
+            const byName = this.form.type === "warninglist_enabled"
             return section.items.map(item => ({
-                value: item.key,
+                value: byName ? item.label : item.key,
                 label: item.label,
                 hint: this.isItem ? this.itemHint(item) : (item.enabled ? on : off),
                 search: `${item.key} ${item.label} ${item.description}`.toLowerCase(),

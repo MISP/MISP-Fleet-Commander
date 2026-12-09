@@ -10,6 +10,7 @@ describe("expected and actual values", () => {
         expect(expectedText({ type: "setting", expected: true })).toBe("= true")
         expect(expectedText({ type: "setting", expected: "" })).toBe("= (empty)")
         expect(expectedText({ type: "taxonomy_enabled", expected: false })).toBe("disabled")
+        expect(expectedText({ type: "warninglist_enabled", expected: true })).toBe("enabled")
         expect(expectedText({ type: "object_template_active", expected: true })).toBe("active")
         expect(expectedText({ type: "version_min", expected: "2.5.0" })).toBe("≥ 2.5.0")
         expect(expectedText({ type: "organisation", expected: { name: "CIRCL", type: "CSIRT", local: true } }))
@@ -76,6 +77,7 @@ describe("items, sources and summaries", () => {
         expect(sourceParam({ kind: "fleet", id: 2 })).toEqual({ from_fleet_id: 2 })
         expect(typeSummary({ galaxy_enabled: 1, setting: 3, taxonomy_enabled: 0 }).map(t => t.text))
             .toEqual(["3 settings", "1 galaxy"])
+        expect(typeSummary({ warninglist_enabled: 2 }).map(t => t.text)).toEqual(["2 warninglists"])
     })
 })
 

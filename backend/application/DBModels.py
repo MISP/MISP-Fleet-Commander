@@ -489,8 +489,8 @@ class JobResult(BaseModel):
     job = db.relationship('Job', back_populates='results')
 
 
-BASELINE_RULE_TYPES = ('setting', 'taxonomy_enabled', 'galaxy_enabled', 'object_template_active', 'version_min',
-                       'organisation', 'sharing_group', 'custom_galaxy')
+BASELINE_RULE_TYPES = ('setting', 'taxonomy_enabled', 'warninglist_enabled', 'galaxy_enabled', 'object_template_active',
+                       'version_min', 'organisation', 'sharing_group', 'custom_galaxy')
 BASELINE_COMPARATORS = ('eq', 'gte', 'lte')
 BASELINE_SEVERITIES = ('info', 'warning', 'critical')
 

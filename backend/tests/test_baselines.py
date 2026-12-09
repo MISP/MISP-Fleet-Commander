@@ -102,6 +102,9 @@ GALAXY_UUID = "5165f976-6b17-4131-bcfc-652d1b11cc01"
     ({"type": "setting", "key": "Plugin.Unknown_number", "expected": "2.5", "comparator": "gte"}, {"expected": 2.5}),
     ({"type": "taxonomy_enabled", "key": " tlp "}, {"key": "tlp", "expected": True, "label": ""}),
     ({"type": "taxonomy_enabled", "key": "PAP", "expected": "0"}, {"expected": False}),
+    ({"type": "warninglist_enabled", "key": " List of Known IPv4 Public DNS Resolvers "},
+     {"key": "list of known ipv4 public dns resolvers", "expected": True, "label": ""}),
+    ({"type": "warninglist_enabled", "key": "Fastly IPv4", "expected": "0"}, {"key": "fastly ipv4", "expected": False}),
     ({"type": "galaxy_enabled", "key": GALAXY_UUID.upper(), "expected": True},
      {"key": GALAXY_UUID}),
     # No label is made up from a list of what MISP ships: the editor sends the one the servers list, else the key shows
@@ -145,6 +148,9 @@ def test_valid_rules_are_normalised(owner, rule, expected):
     ({"type": "setting", "key": "GnuPG.email", "expected": "a@b.c"}, "key", "server_specific"),
     ({"type": "taxonomy_enabled", "key": "has space"}, "key", None),
     ({"type": "galaxy_enabled", "key": "mitre-attack-pattern"}, "key", None),
+    ({"type": "warninglist_enabled", "key": "  "}, "key", None),
+    ({"type": "warninglist_enabled", "key": "x" * 256}, "key", None),
+    ({"type": "warninglist_enabled", "key": "tlp", "comparator": "gte"}, "comparator", None),
     ({"type": "taxonomy_enabled", "key": "tlp", "comparator": "gte"}, "comparator", None),
     ({"type": "version_min", "expected": "latest"}, "expected", None),
 ])
@@ -297,7 +303,7 @@ def test_a_baseline_goes_with_its_fleet(db, owner, api):
 def test_rule_types_for_the_editor(owner, api):
     user, fleets = owner
     body = api(user).get("/baselines/types").get_json()
-    assert [t["type"] for t in body["types"]] == ["setting", "taxonomy_enabled", "galaxy_enabled",
+    assert [t["type"] for t in body["types"]] == ["setting", "taxonomy_enabled", "warninglist_enabled", "galaxy_enabled",
                                                    "object_template_active", "version_min", "organisation",
                                                    "sharing_group", "custom_galaxy"]
     assert "MISP.baseurl" in body["server_specific_settings"] and body["server_specific_prefixes"] == ["GnuPG.", "SMIME."]
