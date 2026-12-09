@@ -145,3 +145,39 @@ def listAcross(servers: list, kindName: str, fetch: Optional[Callable] = None) -
 
 def unlisted(server, error: str) -> dict:
     return {'server_id': server.id, 'name': server.name, 'error': error}
+
+
+def previewToggle(servers: list, kindName: str, picked: List[str], state: bool, keyOf: Callable[[str], str],
+                  fetch: Optional[Callable] = None) -> dict:
+    """The preview of a toggle plugin: on each server, the picked items that would change, those already as asked and
+    those the server does not hold. `keyOf` reads a picked value the way the action looks it up on a server"""
+    from application.models.plugins import previewEntry, previewItem
+    listing = listAcross(servers, kindName, fetch=fetch)
+    wanted, other = listing.kind.words if state else tuple(reversed(listing.kind.words))
+    errors = {entry['server_id']: entry['error'] for entry in listing.unlisted}
+    entries = []
+    for server in servers:
+        if server.id in errors:
+            entries.append(previewEntry(server, error=errors[server.id]))
+            continue
+        rows = {keyOf(row['key']): row for row in listing.rows.get(server.id, [])}
+        change, unchanged, impossible = [], [], []
+        for value in picked:
+            row = rows.get(keyOf(value))
+            if row is None:
+                impossible.append(previewItem(value, value, 'not on this server'))
+            elif bool(row['enabled']) == state:
+                unchanged.append(previewItem(value, row['label'], f'already {wanted}'))
+            else:
+                change.append(previewItem(value, row['label'], f'{other} → {wanted}'))
+        entries.append(previewEntry(server, change, unchanged, impossible))
+    return {'servers': entries}
+
+
+def pickedValues(values) -> List[str]:
+    """The non-empty values of a picker, once each, in the order picked"""
+    picked = []
+    for value in values if isinstance(values, list) else []:
+        if isinstance(value, str) and value.strip() and value.strip() not in picked:
+            picked.append(value.strip())
+    return picked

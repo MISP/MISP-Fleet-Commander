@@ -1,7 +1,7 @@
 from typing import List, Optional, Union
 from application.DBModels import Server
 from application.models import mispOps, pluginLists
-from application.models.plugins import BasePlugin, ErrorPluginResponse, FailPluginResponse, PluginResponse, toggleOutcome
+from application.models.plugins import BasePlugin, ErrorPluginResponse, FailPluginResponse, PluginResponse, toggleOutcome, PreviewError, selectedOnly
 
 
 STATUS = PluginResponse.genActionParameter('enabled', 'select', 'Status', 'Status `Enabled` ensures a taxonomy is enabled and all its tags are created.', None, [
@@ -26,11 +26,20 @@ class ToggleTaxonomy(BasePlugin):
         listing = pluginLists.listAcross(servers, 'taxonomy')
         return listing.parameters([STATUS, taxonomyPicker(listing.options())])
 
+    def preview(self, servers: List[Server], data: dict) -> dict:
+        state = {'1': True, '0': False}.get(data.get('enabled'))
+        if state is None:
+            raise PreviewError('Choose whether the taxonomies must be enabled or disabled')
+        picked = pluginLists.pickedValues(data.get('taxonomies_uuid'))
+        if not picked:
+            raise PreviewError('Choose at least one of the taxonomies')
+        return pluginLists.previewToggle(servers, 'taxonomy', picked, state, str.strip)
+
     def action(self, server: Server, data: Optional[dict] = {}) -> Union[PluginResponse, List[PluginResponse]]:
         state = data.get('enabled', None)
         if state is not None:
             state = True if state == '1' else False
-        namespace = data.get('taxonomies_uuid', [])
+        namespace = selectedOnly(data.get('taxonomies_uuid', []), server, data)
         result = ToggleTaxonomy.toggleTaxonomy(server, state, namespace)
         return result
 

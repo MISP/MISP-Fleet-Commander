@@ -90,6 +90,34 @@ def actionParameters(user, plugin_id):
         return jsonify({'error': f'Could not get the parameters of `{plugin_id}`: {e}'}), 500
 
 
+@BPplugins.route('/plugins/preview/<plugin_id>', methods=['POST'])
+@token_required
+def preview(user, plugin_id):
+    """What the action would do on each server (`{"server_ids": [...], "data": {...}}`), before it runs"""
+    import application.models.userJobs as userJobs
+    plugin = pluginsModel.getPluginFromID(application.loadedPlugins or [], plugin_id)
+    if plugin is None or not plugin['features'].get('action') or not plugin['features'].get('preview'):
+        return jsonify({'error': f'Unknown plugin `{plugin_id}`, or it has no preview'}), 404
+    if not pluginsModel.isEnabledFor(user.id, plugin):
+        return jsonify({'error': pluginsModel.notEnabledMessage(plugin)}), 403
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    data = body.get('data') if body.get('data') is not None else {}
+    if not isinstance(data, dict):
+        return jsonify({'error': '`data` must be an object'}), 400
+    try:
+        servers = userJobs.ownedServers(user, userJobs.parseServerIds(body.get('server_ids')))
+    except userJobs.JobError as e:
+        return jsonify({'error': e.message}), e.status
+    try:
+        return jsonify(pluginsModel.getPreview(plugin, servers, data))
+    except pluginsModel.PreviewError as e:
+        return jsonify({'error': e.message}), 400
+    except Exception as e:
+        flaskApp.logger.error('preview failed for plugin {0}. Error: {1}'.format(plugin_id, str(e)))
+        return jsonify({'error': f'Could not preview `{plugin_id}`: {e}'}), 500
+
+
 @BPplugins.route('/plugins/doAction/<int:server_id>/<plugin_id>', methods=['POST'])
 @token_required
 def doAction(user, server_id, plugin_id):

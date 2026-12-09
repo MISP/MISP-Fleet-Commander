@@ -1,7 +1,7 @@
 from typing import List, Optional, Union
 from application.DBModels import Server
 from application.models import mispOps, pluginLists
-from application.models.plugins import BasePlugin, ErrorPluginResponse, FailPluginResponse, PluginResponse, toggleOutcome
+from application.models.plugins import BasePlugin, ErrorPluginResponse, FailPluginResponse, PluginResponse, toggleOutcome, PreviewError, selectedOnly
 
 
 # `active`, not the former `enabled` key, whose only value meant "toggle": an earlier job retried fails plainly
@@ -27,10 +27,19 @@ class ToggleObject(BasePlugin):
         listing = pluginLists.listAcross(servers, 'object_template')
         return listing.parameters([STATUS, templatePicker(listing.options())])
 
+    def preview(self, servers: List[Server], data: dict) -> dict:
+        state = {'1': True, '0': False}.get(data.get('active'))
+        if state is None:
+            raise PreviewError('Choose whether the object templates must be active or inactive')
+        picked = pluginLists.pickedValues(data.get('template_uuids'))
+        if not picked:
+            raise PreviewError('Choose at least one of the object templates')
+        return pluginLists.previewToggle(servers, 'object_template', picked, state, mispOps.uuidKey)
+
     def action(self, server: Server, data: Optional[dict] = {}) -> Union[PluginResponse, List[PluginResponse]]:
         state = data.get('active', None)
         state = None if state not in ('0', '1') else state == '1'
-        template_uuids = data.get('template_uuids', [])
+        template_uuids = selectedOnly(data.get('template_uuids', []), server, data)
         return ToggleObject.setTemplates(server, state, template_uuids)
 
     @classmethod

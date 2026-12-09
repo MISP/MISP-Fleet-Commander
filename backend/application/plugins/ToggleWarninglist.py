@@ -1,7 +1,7 @@
 from typing import List, Optional
 from application.DBModels import Server
 from application.models import mispOps, pluginLists
-from application.models.plugins import BasePlugin, ErrorPluginResponse, FailPluginResponse, PluginResponse, toggleOutcome
+from application.models.plugins import BasePlugin, ErrorPluginResponse, FailPluginResponse, PluginResponse, toggleOutcome, PreviewError, selectedOnly
 
 
 STATUS = PluginResponse.genActionParameter('enabled', 'select', 'Status', 'Attributes matching an enabled warninglist are flagged as possible false positives or known identifiers.', None, [
@@ -26,12 +26,21 @@ class ToggleWarninglist(BasePlugin):
         listing = pluginLists.listAcross(servers, 'warninglist')
         return listing.parameters([STATUS, warninglistPicker(listing.options())])
 
+    def preview(self, servers: List[Server], data: dict) -> dict:
+        state = {'1': True, '0': False}.get(data.get('enabled'))
+        if state is None:
+            raise PreviewError('Choose whether the warninglists must be enabled or disabled')
+        picked = pluginLists.pickedValues(data.get('warninglists'))
+        if not picked:
+            raise PreviewError('Choose at least one of the warninglists')
+        return pluginLists.previewToggle(servers, 'warninglist', picked, state, mispOps.warninglistKey)
+
     def action(self, server: Server, data: Optional[dict] = None) -> PluginResponse:
         data = data or {}
         state = STATES.get(data.get('enabled'))
         if state is None:
             return ErrorPluginResponse({}, ['Choose whether the warninglists must be enabled or disabled'])
-        names = data.get('warninglists')
+        names = selectedOnly(data.get('warninglists'), server, data)
         if not isinstance(names, list) or not [name for name in names if isinstance(name, str) and name.strip()]:
             return ErrorPluginResponse({}, ['Choose at least one warninglist'])
         return setWarninglists(server, [name for name in names if isinstance(name, str) and name.strip()], state)
