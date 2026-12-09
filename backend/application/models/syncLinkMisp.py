@@ -199,6 +199,45 @@ def failedAfterSaving(error: MispOpError) -> bool:
     return error.response is not None and getattr(error.response, 'status_code', None) == 500
 
 
+# What an edit of an entry is checked against once MISP failed after saving: what `/servers/index` lists (never the key)
+CHECKED_FIELDS = tuple(name for name in ENTRY_FIELDS if name != 'id') + ('push_rules', 'pull_rules')
+
+
+def comparable(name: str, value):
+    if name in FLAG_FIELDS:
+        return flag(value)
+    if name in ('remote_org_id', 'org_id'):
+        return number(value)
+    if name in ('push_rules', 'pull_rules'):
+        # Sent as JSON text; MISP keeps it, maybe written differently
+        try:
+            return json.loads(value) if isinstance(value, str) and value.strip() else value or None
+        except ValueError:
+            return value
+    if name == 'url':
+        return text(value).rstrip('/')
+    return text(value)
+
+
+def editTook(server, entryId: int, changes: dict) -> Optional[bool]:
+    """After MISP answered an edit of an entry with HTTP 500: whether the entry, as MISP lists it now, holds every
+    change that can be read back. None when it can't be told (MISP can't be read, or nothing sent can be read back,
+    such as a key alone)"""
+    fields = changes.get('Server') if isinstance(changes.get('Server'), dict) else changes
+    try:
+        listed = request(server, 'GET', '/servers/index') or []
+    except MispOpError:
+        return None
+    record = next((item['Server'] for item in listed if isinstance(item, dict) and isinstance(item.get('Server'), dict)
+                   and number(item['Server'].get('id')) == int(entryId)), None)
+    if record is None:
+        return False
+    checked = [name for name in CHECKED_FIELDS if name in fields and name in record]
+    if not checked:
+        return None
+    return all(comparable(name, fields[name]) == comparable(name, record[name]) for name in checked)
+
+
 def sameEntry(entry: dict, settings: dict) -> bool:
     return entry['name'] == settings['name'] and normaliseUrl(entry['url']) == normaliseUrl(settings['url'])
 

@@ -185,7 +185,16 @@ def editConnectionUnit(server: Server, params: dict) -> UnitResult:
     remoteServerID = params.get('remote_server_id')
     if not isinstance(remoteServerID, int):
         return UnitResult(False, summary='A sync connection ID is required')
-    return requestUnit(editConnection(server, remoteServerID, params.get('payload') or {}))
+    payload = params.get('payload') or {}
+    response = editConnection(server, remoteServerID, payload)
+    # MISP saves the entry, then fails to encode its answer when it encrypts sync keys: the entry as listed now says
+    # whether the change took
+    if response.get('status_code') == 500 and isinstance(payload, dict):
+        from application.models import syncLinkMisp
+        if syncLinkMisp.editTook(server, remoteServerID, payload):
+            return UnitResult(True, http_status=500, summary='Saved (MISP failed after saving it: HTTP 500)',
+                              response=response)
+    return requestUnit(response)
 
 
 def organisationCopyUnit(server: Server, params: dict) -> UnitResult:
