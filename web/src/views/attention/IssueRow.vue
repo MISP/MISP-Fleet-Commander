@@ -37,6 +37,31 @@
                     <i class="fas fa-satellite-dish" aria-hidden="true"></i>Show on map
                 </router-link>
             </div>
+            <div v-if="issue.fix" class="issue-fix">
+                <template v-if="fixEnabled">
+                    <b-button
+                        size="sm"
+                        variant="outline-primary"
+                        class="fix-button"
+                        :disabled="fixing || rechecking"
+                        :aria-busy="fixing ? 'true' : null"
+                        :title="`Runs the ${issue.fix.plugin_name} plugin on ${issue.server_name}, then rechecks`"
+                        @click="$emit('fix', issue)"
+                    >
+                        <i :class="[fixing ? 'fas fa-circle-notch fa-spin' : 'fas fa-wrench', 'fa-fw']" aria-hidden="true"></i>
+                        <span>{{ issue.fix.label }}</span>
+                    </b-button>
+                    <span v-if="fixing" class="fix-status is-running">Running on {{ issue.server_name }}…</span>
+                    <span v-else-if="fixOutcome" :class="['fix-status', fixOutcome.ok ? 'is-ok' : 'is-failed']">
+                        <i :class="['fas', fixOutcome.ok ? 'fa-check' : 'fa-triangle-exclamation', 'mr-1']" aria-hidden="true"></i>{{ fixOutcome.text }}
+                    </span>
+                </template>
+                <span v-else class="fix-hint">
+                    <i class="fas fa-wrench mr-1" aria-hidden="true"></i>Can be fixed from here once the
+                    <router-link :to="{ name: 'home' }" class="fix-hint-link">{{ issue.fix.plugin_name }}</router-link>
+                    plugin is enabled.
+                </span>
+            </div>
             <div v-if="issue.ack !== null" class="issue-ack">
                 <i class="fas fa-bell-slash mr-1" aria-hidden="true"></i>
                 <span>{{ ackText }}</span>
@@ -122,6 +147,12 @@ export default {
         rechecking: { type: Boolean, default: false },
         // { at, failed } of the last recheck, when it found the issue still there
         rechecked: { type: Object, default: null },
+        // The issue's fix (`issue.fix`, a plugin's quick action) can run: the user enabled its plugin
+        fixEnabled: { type: Boolean, default: false },
+        // The fix is running
+        fixing: { type: Boolean, default: false },
+        // { ok, text } of the last fix, until the recheck clears the issue
+        fixOutcome: { type: Object, default: null },
     },
     computed: {
         severityMeta() {
@@ -338,6 +369,57 @@ export default {
 
 .map-link:hover,
 .map-link:focus {
+    color: var(--var-color-yankeesblue);
+}
+
+/* A fix the user can run here: under the detail, where the eye already is, rather than in the crowded actions */
+.issue-fix {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.6rem;
+    margin-top: 0.35rem;
+    font-size: 0.8125rem;
+}
+
+.fix-button {
+    padding: 0.1rem 0.5rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+}
+
+.fix-button i {
+    margin-right: 0.3rem;
+}
+
+.fix-status {
+    color: #5a6270;
+    overflow-wrap: anywhere;
+}
+
+.fix-status.is-running {
+    color: var(--var-color-lapislazuli);
+}
+
+.fix-status.is-ok {
+    color: #1e7e34;
+}
+
+.fix-status.is-failed {
+    color: var(--health-critical-ink);
+}
+
+.fix-hint {
+    color: #6c757d;
+}
+
+.fix-hint-link {
+    color: var(--var-color-lapislazuli);
+    font-weight: 500;
+}
+
+.fix-hint-link:hover,
+.fix-hint-link:focus {
     color: var(--var-color-yankeesblue);
 }
 

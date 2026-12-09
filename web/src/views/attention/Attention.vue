@@ -204,6 +204,10 @@
                             @select="onRowSelect(group, $event)"
                             :rechecking="!!rechecking[issue.id]"
                             :rechecked="rechecked[issue.id] || null"
+                            :fix-enabled="canFix(issue)"
+                            :fixing="!!fixing[issue.id]"
+                            :fix-outcome="fixOutcomes[issue.id] || null"
+                            @fix="runFix"
                             @action="runAction"
                             @recheck="recheckIssue"
                             @open="openIssue"
@@ -264,6 +268,10 @@
                             @select="onRowSelect(group, $event)"
                             :rechecking="!!rechecking[issue.id]"
                             :rechecked="rechecked[issue.id] || null"
+                            :fix-enabled="canFix(issue)"
+                            :fixing="!!fixing[issue.id]"
+                            :fix-outcome="fixOutcomes[issue.id] || null"
+                            @fix="runFix"
                             @action="runAction"
                             @recheck="recheckIssue"
                             @open="openIssue"
@@ -342,8 +350,9 @@ import AddModal from "@/views/servers/AddModal.vue"
 import moment from "moment"
 import { websocketMixin } from "@/helpers/websocketMixin"
 import serversApi from "@/api/servers"
+import pluginsApi from "@/api/plugins"
 import { SEVERITIES, CATEGORIES, severityRank, worstSeverity, compareIssues } from "@/store/modules/health"
-import { SEVERITY_META, CATEGORY_LABELS, RULE_LABELS, countsText, titlesText, mapRoute } from "./healthLabels"
+import { SEVERITY_META, CATEGORY_LABELS, RULE_LABELS, countsText, titlesText, mapRoute, fixOutcome } from "./healthLabels"
 import IssueRow from "./IssueRow.vue"
 import AckModal from "./AckModal.vue"
 
@@ -400,6 +409,9 @@ export default {
             now: Math.floor(Date.now() / 1000),
             nowTimer: null,
             announcement: "",
+            // Issue ID → true while its fix runs, and { ok, text } of its last fix
+            fixing: {},
+            fixOutcomes: {},
         }
     },
     computed: {
@@ -417,7 +429,11 @@ export default {
             allIssues: "health/allIssues",
             serverWorst: "health/serverWorst",
             fleetList: "fleets/fleetList",
+            enabledPlugins: "plugins/enabledPlugins",
         }),
+        enabledPluginIds() {
+            return this.enabledPlugins.map(plugin => plugin.id)
+        },
         // Every server of the user: from the summary, plus any server that reported issues since
         allServers() {
             const servers = {}
@@ -619,6 +635,8 @@ export default {
         this.$store.dispatch("health/init")
         this.jumpFromQuery()
         this.$store.dispatch("fleets/initFetch", { use_cache: true }).catch(() => {})
+        // Fixes run plugins: offered to the users who enabled them
+        this.$store.dispatch("plugins/getPlugins", { use_cache: true }).catch(() => {})
         this.nowTimer = setInterval(() => {
             this.now = Math.floor(Date.now() / 1000)
         }, NOW_TICK_MS)
@@ -765,6 +783,29 @@ export default {
             } else {
                 this.openIssue(issue)
             }
+        },
+        canFix(issue) {
+            return !!issue.fix && this.enabledPluginIds.includes(issue.fix.plugin)
+        },
+        // The fix runs as a one-server job (the plugin's quick action), then the issue is rechecked: it leaves the
+        // list when the fix worked
+        runFix(issue) {
+            if (this.fixing[issue.id] || !this.canFix(issue)) {
+                return
+            }
+            this.$set(this.fixing, issue.id, true)
+            this.$delete(this.fixOutcomes, issue.id)
+            pluginsApi.submitQuickAction(issue.server_id, issue.fix.plugin, {})
+                .then(response => fixOutcome(response.data))
+                .catch(error => fixOutcome((error.response && error.response.data) || { error: [error.message] }))
+                .then((outcome) => {
+                    this.$delete(this.fixing, issue.id)
+                    this.$set(this.fixOutcomes, issue.id, outcome)
+                    this.announce(`${issue.fix.label} on ${issue.server_name}: ${outcome.text}`)
+                    if (outcome.ok) {
+                        this.recheckIssue(issue)
+                    }
+                })
         },
         recheckIssue(issue) {
             if (this.rechecking[issue.id]) {
