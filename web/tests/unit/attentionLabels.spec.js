@@ -18,4 +18,8 @@ describe("Needs attention labels", () => {
         expect(RULE_LABELS.sg_gap).toBe("Sharing group gaps")
         expect(CATEGORIES.every(category => CATEGORY_LABELS[category])).toBe(true)
     })
+
+    it("names the database update issues", () => {
+        expect(RULE_LABELS.db_updates).toBe("Database updates")
+    })
 })

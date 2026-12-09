@@ -31,6 +31,7 @@ export const RULE_LABELS = {
     workers_none: "No workers",
     workers_dead: "Dead workers",
     jobs_backlog: "Job backlog",
+    db_updates: "Database updates",
     zmq: "ZeroMQ not working",
     proxy: "Proxy not working",
     modules: "Modules unavailable",

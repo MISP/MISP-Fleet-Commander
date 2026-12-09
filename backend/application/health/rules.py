@@ -44,6 +44,8 @@ SYNC_LINK_ISSUES = {
 
 # Plugins whose quick action fixes an issue (`Finding.fix`)
 RESTART_DEAD_WORKERS = "restart-dead-workers"
+# Migration ids named in an issue's detail, at most
+SHOWN_MIGRATIONS = 5
 
 TEST_CONNECTION = {"kind": "test_connection"}
 REFRESH = {"kind": "refresh"}
@@ -250,6 +252,73 @@ def jobsBacklog(state, ctx):
                       evidence={"queue": name, "job_count": jobCount, "warning_threshold": ctx.worker_warning_threshold,
                                 "danger_threshold": ctx.worker_danger_threshold},
                       action=openTab("diagnostic"))
+
+
+# --- Database updates: from MISP's schema diagnostic (`dbSchemaDiagnostics`) ------------------------------------------
+
+def nonNegative(value) -> int:
+    try:
+        return max(int(value), 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def dbVersion(value):
+    """MISP's legacy schema version (`159`), or None: `?` when MISP could not read its expected schema"""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def plural(number: int, noun: str) -> str:
+    return f"{number} {noun}{'' if number == 1 else 's'}"
+
+
+def idsText(ids) -> str:
+    ids = [str(item) for item in ids] if isinstance(ids, list) else []
+    if not ids:
+        return ""
+    shown = ", ".join(ids[:SHOWN_MIGRATIONS])
+    return f": {shown}{f' and {len(ids) - SHOWN_MIGRATIONS} more' if len(ids) > SHOWN_MIGRATIONS else ''}"
+
+
+@rule("db_updates", "version")
+def dbUpdates(state, ctx):
+    """Column differences are left out: stock installs report some, cosmetic (defaults, collations), as critical"""
+    diagnostic = state.server_settings.get("dbSchemaDiagnostics")
+    if not isinstance(diagnostic, dict):
+        return
+    failed = nonNegative(diagnostic.get("migrations_failed"))
+    if failed:
+        yield Finding("critical", "Database migrations failed",
+                      f"{plural(failed, 'migration')} failed{idsText(diagnostic.get('migrations_failed_ids'))}.",
+                      subject="failed", evidence={"failed": failed}, action=openTab("diagnostic"))
+
+    stopped = diagnostic.get("update_fail_number_reached") is True
+    if stopped:
+        yield Finding("critical", "Database updates stopped", "MISP stopped running its database updates after "
+                      "repeated failures. Check its update logs, then release the update lock in MISP to let it try "
+                      "again.", subject="stopped", action=openTab("diagnostic"))
+
+    actual, expected = dbVersion(diagnostic.get("actual_db_version")), dbVersion(diagnostic.get("expected_db_version"))
+    behind = actual is not None and expected is not None and actual < expected
+    pending = nonNegative(diagnostic.get("migrations_pending"))
+    if stopped or not (behind or pending):
+        return
+    parts = []
+    if behind:
+        parts.append(f"The database is at version {actual}, MISP expects {expected}.")
+    if pending:
+        parts.append(f"{plural(pending, 'migration')} pending{idsText(diagnostic.get('migrations_pending_ids'))}.")
+    # A time lock is held while updates run, and left behind when one is interrupted: they wait until it expires
+    lockedFor = nonNegative(diagnostic.get("remaining_lock_time")) if diagnostic.get("update_locked") is True else 0
+    if lockedFor:
+        parts.append(f"MISP's update lock holds them for {humanDuration(lockedFor)} more.")
+    yield Finding("warning", "Database updates pending", " ".join(parts), subject="pending",
+                  evidence={"actual_db_version": actual, "expected_db_version": expected, "migrations_pending": pending,
+                            "lock_remaining": lockedFor},
+                  action=openTab("diagnostic"))
 
 
 @rule("zmq", "services")
