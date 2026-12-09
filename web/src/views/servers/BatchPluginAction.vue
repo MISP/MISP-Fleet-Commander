@@ -81,10 +81,11 @@ export default {
         },
     },
     methods: {
-        handlePluginActionSubmit: function ({plugin_id, form_data}) {
+        // After a preview, `server_ids` holds only the servers with a change picked
+        handlePluginActionSubmit: function ({plugin_id, form_data, server_ids}) {
             return this.startJob({
                 kind: "plugin_action",
-                server_ids: this.server_ids,
+                server_ids: server_ids || this.server_ids,
                 params: { plugin_id, data: form_data },
             })
         },

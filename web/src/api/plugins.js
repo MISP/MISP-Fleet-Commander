@@ -6,6 +6,7 @@ const urls = {
     getIndexValues: `/plugins/indexValues`,
     getViewValues: `/plugins/viewValues`,
     actionParameters: `/plugins/actionParameters`,
+    preview: `/plugins/preview`,
     notifications: `/plugins/notifications`,
     submitAction: `/plugins/doAction`,
     submitQuickAction: `/plugins/doQuickAction`,
@@ -44,6 +45,11 @@ export default {
     getActionParameters(pluginID, serverIDs) {
         const url = `${urls.actionParameters}/${pluginID}`
         return common.getClient().post(url, { server_ids: serverIDs })
+    },
+    // What the action would do on each server with this form, before it runs
+    getPreview(pluginID, serverIDs, data) {
+        const url = `${urls.preview}/${pluginID}`
+        return common.getClient().post(url, { server_ids: serverIDs, data })
     },
     submitAction(serverID, pluginID, data) {
         const url = `${urls.submitAction}/${serverID}/${pluginID}`

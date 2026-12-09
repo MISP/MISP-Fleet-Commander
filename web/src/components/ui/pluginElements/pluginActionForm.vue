@@ -116,14 +116,34 @@
             </b-form-group>
         </template>
 
-        <b-button variant="primary" type="submit" :disabled="!canSubmit">
-            <b-spinner
-                small
-                v-if="postInProgress"
-            ></b-spinner>
-            <span class="sr-only">Submitting...</span>
-            <span v-if="!postInProgress">Submit</span>
-        </b-button>
+        <template v-if="hasPreview">
+            <b-alert v-if="previewError" show variant="danger" class="listing-alert mb-3">{{ previewError }}</b-alert>
+            <pluginPreview
+                v-if="previewCurrent"
+                class="mb-3"
+                :preview="preview"
+                :selection.sync="selection"
+            ></pluginPreview>
+        </template>
+
+        <div class="d-flex align-items-center flex-wrap form-actions">
+            <b-button :variant="runsNext ? 'primary' : (hasPreview ? 'outline-primary' : 'primary')" type="submit" :disabled="!canSubmit">
+                <b-spinner small v-if="postInProgress || previewing" class="mr-1"></b-spinner>
+                <span v-if="postInProgress" class="sr-only">Submitting…</span>
+                <span v-else-if="previewing">Previewing…</span>
+                <template v-else>
+                    <i v-if="hasPreview && !runsNext" class="fas fa-eye mr-1" aria-hidden="true"></i>
+                    <i v-else-if="hasPreview && runTargets.length" class="fas fa-play mr-1" aria-hidden="true"></i>
+                    {{ submitLabel }}
+                </template>
+            </b-button>
+            <b-link v-if="previewCurrent && !postInProgress" class="small" @click="runPreview">
+                <i class="fas fa-sync-alt mr-1" aria-hidden="true"></i>Preview again
+            </b-link>
+            <span v-if="hasPreview && !previewCurrent && !previewing" class="small text-muted">
+                Nothing changes before you run it.
+            </span>
+        </div>
     </b-form>
 </template>
 
@@ -132,11 +152,9 @@ import Vue from "vue"
 import { mapState, mapGetters } from "vuex"
 
 import selectPicker from "@/components/ui/pluginElements/selectPicker.vue"
+import pluginPreview from "@/components/ui/pluginElements/pluginPreview.vue"
 import pluginAPI from "@/api/plugins"
-
-function plural(count, noun) {
-    return `${count} ${noun}${count === 1 ? "" : "s"}`
-}
+import { defaultSelection, plural, previewKey, selectionPayload, targetIds } from "@/helpers/pluginPreview"
 
 // Pickers and checkboxes hold lists. A plugin may tick or pick some by default (`default_value`)
 function initialValue(param) {
@@ -151,6 +169,7 @@ export default {
     name: "pluginActionForm",
     components: {
         selectPicker,
+        pluginPreview,
     },
     props: {
         plugin: {
@@ -176,6 +195,13 @@ export default {
             listed: 0,
             unlisted: [],
             listRequest: 0,
+            // A plugin with a preview runs only after a preview of the current form and servers
+            preview: null,
+            previewedKey: null,
+            previewing: false,
+            previewError: null,
+            previewRequest: 0,
+            selection: {},
         }
     },
     computed: {
@@ -201,12 +227,46 @@ export default {
         serverIdsKey() {
             return (this.server_ids || []).join(",")
         },
+        hasPreview() {
+            return !!(this.plugin.features && this.plugin.features.preview)
+        },
+        currentKey() {
+            return previewKey(this.formData, this.server_ids)
+        },
+        previewCurrent() {
+            return this.preview !== null && this.previewedKey === this.currentKey
+        },
+        runTargets() {
+            return this.previewCurrent ? targetIds(this.preview, this.selection) : []
+        },
+        // The button runs the action (rather than previewing it)
+        runsNext() {
+            return !this.hasPreview || this.previewCurrent
+        },
+        submitLabel() {
+            if (!this.hasPreview) {
+                return "Submit"
+            }
+            if (!this.previewCurrent) {
+                return "Preview"
+            }
+            if (this.runTargets.length === 0) {
+                return "Nothing to run"
+            }
+            if (this.serverCount === 1) {
+                return "Run on this server"
+            }
+            return `Run on ${plural(this.runTargets.length, "server")}`
+        },
         canSubmit() {
-            if (this.postInProgress) {
+            if (this.postInProgress || this.previewing) {
                 return false
             }
-            if (this.isDynamic) {
-                return !this.listing && this.parameters !== null && this.listed > 0
+            if (this.isDynamic && !(!this.listing && this.parameters !== null && this.listed > 0)) {
+                return false
+            }
+            if (this.hasPreview) {
+                return this.previewCurrent ? this.runTargets.length > 0 : this.serverCount > 0
             }
             return true
         },
@@ -246,20 +306,73 @@ export default {
                 this.fetchParameters()
             }
         },
+        // A preview is of one form and one set of servers: any change drops it
+        currentKey() {
+            if (this.preview !== null && !this.previewCurrent) {
+                this.dropPreview()
+            }
+        },
     },
     methods: {
         submitAction: function() {
+            if (this.hasPreview && !this.previewCurrent) {
+                this.runPreview()
+                return
+            }
             const finalData = {
                 plugin_id: this.plugin.id,
-                form_data: { ...this.formData }
+                form_data: { ...this.formData },
+            }
+            if (this.hasPreview) {
+                // The run goes only where a change is picked, and acts only on the changes picked
+                finalData.form_data.preview_selection = selectionPayload(this.preview, this.selection)
+                finalData.server_ids = [...this.runTargets]
             }
             this.postInProgress = true
             this.$emit('update:postInProgress', true)
-            this.submit_function(finalData)
+            Promise.resolve(this.submit_function(finalData))
             .finally(() => {
                 this.postInProgress = false
                 this.$emit('update:postInProgress', false)
+                // Running again needs a new look at the servers
+                this.dropPreview()
                 })
+        },
+        runPreview() {
+            if (this.serverCount === 0) {
+                return
+            }
+            const request = ++this.previewRequest
+            const key = this.currentKey
+            this.previewing = true
+            this.previewError = null
+            pluginAPI.getPreview(this.plugin.id, this.server_ids, { ...this.formData })
+                .then((response) => {
+                    if (request !== this.previewRequest) {
+                        return
+                    }
+                    this.preview = response.data || { servers: [] }
+                    this.selection = defaultSelection(this.preview)
+                    this.previewedKey = key
+                })
+                .catch((error) => {
+                    if (request !== this.previewRequest) {
+                        return
+                    }
+                    this.dropPreview()
+                    this.previewError = error.response?.data?.error || error.message || "Could not preview the action"
+                })
+                .finally(() => {
+                    if (request === this.previewRequest) {
+                        this.previewing = false
+                    }
+                })
+        },
+        dropPreview() {
+            this.preview = null
+            this.previewedKey = null
+            this.selection = {}
+            this.previewError = null
         },
         handleInput: function(formKey, value) {
             this.formData[formKey] = value
@@ -314,6 +427,10 @@ export default {
 </script>
 
 <style scoped>
+.form-actions {
+    gap: 0.75rem;
+}
+
 .listing-status {
     display: flex;
     align-items: center;
