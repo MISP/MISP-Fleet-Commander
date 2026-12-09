@@ -101,5 +101,11 @@ def getSettingConfig(loggedUser):
 @token_required
 def togglePlugin(loggedUser, pluginName):
     """Enable the given plugin for the logged user"""
+    import application
+    from application.models.plugins import getPluginFromID
+    # A plugin removed since it was enabled can still be turned off
+    if getPluginFromID(application.loadedPlugins or [], pluginName) is None \
+            and pluginName not in userSettingsModel.enabledPluginIds(loggedUser.id):
+        return jsonify({'error': f'Unknown plugin `{pluginName}`'}), 404
     enabledPlugins = userSettingsModel.togglePlugin(loggedUser.id, pluginName)
     return jsonify(enabledPlugins)

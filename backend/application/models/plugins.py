@@ -209,6 +209,24 @@ class BasePlugin:
 def getPluginFromID(loadedPlugins: list, pluginID: str):
     return next((plugin for plugin in loadedPlugins if plugin['id'] == pluginID), None)
 
+
+# A plugin runs only for the users who enabled it (`Plugins.enabled_plugins`), whichever way it is asked for: the
+# web UI, the API, a job retried or still queued after the plugin was turned off
+
+def isEnabledFor(user_id: int, plugin) -> bool:
+    from application.models.userSettings import enabledPluginIds
+    return plugin['id'] in enabledPluginIds(user_id)
+
+
+def enabledFor(loadedPlugins: list, user_id: int) -> list:
+    from application.models.userSettings import enabledPluginIds
+    enabled = set(enabledPluginIds(user_id))
+    return [plugin for plugin in loadedPlugins if plugin['id'] in enabled]
+
+
+def notEnabledMessage(plugin) -> str:
+    return f"Plugin `{plugin['name']}` is not enabled: enable it on the Plugins page first"
+
 def getAllIndexValues(loadedPlugins: list, servers: List[Server]) -> dict:
     indexValues = defaultdict(dict)
     for plugin in loadedPlugins:

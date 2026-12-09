@@ -92,6 +92,10 @@ def pluginUnit(server: Server, params: dict, quick: bool = False) -> UnitResult:
         return UnitResult(False, summary=f'Unknown plugin `{pluginID}`')
     if not plugin.get('features', {}).get(feature):
         return UnitResult(False, summary=f'Plugin `{pluginID}` has no {"quick action" if quick else "action"}')
+    # A job runs on its user's own servers: the owner's setting is the job user's. Checked again here for a job
+    # queued, or retried, after the plugin was turned off
+    if not pluginsModel.isEnabledFor(server.user_id, plugin):
+        return UnitResult(False, summary=pluginsModel.notEnabledMessage(plugin))
     doIt = pluginsModel.doQuickAction if quick else pluginsModel.doAction
     return fromPluginResponse(doIt(server, plugin, params.get('data')))
 

@@ -92,6 +92,13 @@ def getSettingConfig() -> dict:
     }
 
 
+def enabledPluginIds(user_id: int) -> List[str]:
+    """The ids of the plugins the user enabled, as saved in `Plugins.enabled_plugins`"""
+    setting = getForUser(user_id, PLUGIN_SETTING_FULL_PATH)
+    value = setting.value if setting is not None else []
+    return [plugin_id for plugin_id in value if isinstance(plugin_id, str)] if isinstance(value, list) else []
+
+
 def togglePlugin(user_id: int, plugin_name: str) -> Union[list[str], None]:
     plugin_settings = getForUser(user_id, PLUGIN_SETTING_FULL_PATH)
     if plugin_settings is None:

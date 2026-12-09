@@ -35,8 +35,9 @@ def queued(monkeypatch):
 
 
 @pytest.fixture()
-def plugins(monkeypatch):
+def plugins(monkeypatch, owner, enable_plugins):
     import application
+    enable_plugins(owner[0], "live-mode", "viewer")
     from application.models.plugins import SuccessPluginResponse
 
     class Plugin:

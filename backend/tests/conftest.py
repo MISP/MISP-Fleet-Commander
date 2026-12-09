@@ -74,6 +74,22 @@ def make_user(db):
 
 
 @pytest.fixture()
+def enable_plugins(db):
+    """Sets the plugins a user enabled (`Plugins.enabled_plugins`), replacing earlier ones: plugins only run for the
+    users who enabled them"""
+    from application.DBModels import UserSettings
+
+    def _enable_plugins(user, *plugin_ids):
+        setting = UserSettings.query.filter_by(user_id=user.id, name="Plugins.enabled_plugins").first()
+        if setting is None:
+            setting = UserSettings(user_id=user.id, name="Plugins.enabled_plugins")
+            db.session.add(setting)
+        setting.value = list(plugin_ids)
+        db.session.commit()
+    return _enable_plugins
+
+
+@pytest.fixture()
 def flask_cli(tmp_path):
     """Runs `flask` commands in a subprocess, against a database and a key file of its own (to test migrations)"""
     class FlaskCLI:

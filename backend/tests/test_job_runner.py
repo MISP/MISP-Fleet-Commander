@@ -353,11 +353,12 @@ def test_a_partial_plugin_success_is_an_error_unit():
     assert unit.summary == "Successfully disabled 1 taxonomies. 1 taxonomies could not be updated (pap - HTTP 403 Forbidden)"
 
 
-def test_a_plugin_unit_runs_the_plugin_action(db, fleet, monkeypatch):
+def test_a_plugin_unit_runs_the_plugin_action(db, fleet, monkeypatch, enable_plugins):
     import application
     import application.models.jobUnits as jobUnits
     from application.models.plugins import SuccessPluginResponse
     user, theFleet, servers = fleet
+    enable_plugins(user, "fake")
     seen = []
 
     class Plugin:
@@ -373,10 +374,11 @@ def test_a_plugin_unit_runs_the_plugin_action(db, fleet, monkeypatch):
     assert jobUnits.pluginActionUnit(servers[0], {"plugin_id": "nope"}).summary == "Unknown plugin `nope`"
 
 
-def test_a_plugin_that_raises_is_a_failed_unit(db, fleet, monkeypatch):
+def test_a_plugin_that_raises_is_a_failed_unit(db, fleet, monkeypatch, enable_plugins):
     import application
     import application.models.jobUnits as jobUnits
     user, theFleet, servers = fleet
+    enable_plugins(user, "boom")
 
     class Plugin:
         def action(self, server, data):
@@ -423,10 +425,12 @@ def jobsOf(user):
     return Job.query.filter_by(user_id=user.id).order_by(Job.created).all()
 
 
-def test_a_plugin_action_from_the_server_page_is_recorded(db, fleet, client, auth_headers, monkeypatch):
+def test_a_plugin_action_from_the_server_page_is_recorded(db, fleet, client, auth_headers, monkeypatch,
+                                                         enable_plugins):
     import application
     from application.models.plugins import FailPluginResponse
     user, theFleet, servers = fleet
+    enable_plugins(user, "fake")
 
     class Plugin:
         def action(self, server, data):
