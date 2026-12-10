@@ -89,9 +89,9 @@ def mispGetHTMLRequest(server, url, data={}, rawResponse=False, nocache=False, t
     full_url = urljoin(server.url, url)
     try:
         if nocache:
-            response = requestSession.get(full_url, data=data, headers=headers, verify=(not getattr(server, 'skip_ssl', True)), timeout=mispTimeout(timeout))
+            response = requestSession.get(full_url, data=data, headers=headers, verify=(not getattr(server, 'skip_ssl', False)), timeout=mispTimeout(timeout))
         else:
-            response = requestMISPSession.get(full_url, data=data, headers=headers, verify=(not getattr(server, 'skip_ssl', True)), timeout=mispTimeout(timeout))
+            response = requestMISPSession.get(full_url, data=data, headers=headers, verify=(not getattr(server, 'skip_ssl', False)), timeout=mispTimeout(timeout))
         error = handleStatusCode(response)
         if error is not None:
             return error
@@ -124,9 +124,9 @@ def mispGetRequest(server, url, data={}, rawResponse=False, nocache=False, timeo
     full_url = urljoin(server.url, url)
     try:
         if nocache:
-            response = requestSession.get(full_url, data=data, headers=headers, verify=(not getattr(server, 'skip_ssl', True)), timeout=mispTimeout(timeout))
+            response = requestSession.get(full_url, data=data, headers=headers, verify=(not getattr(server, 'skip_ssl', False)), timeout=mispTimeout(timeout))
         else:
-            response = requestMISPSession.get(full_url, data=data, headers=headers, verify=(not getattr(server, 'skip_ssl', True)), timeout=mispTimeout(timeout))
+            response = requestMISPSession.get(full_url, data=data, headers=headers, verify=(not getattr(server, 'skip_ssl', False)), timeout=mispTimeout(timeout))
         error = handleStatusCode(response)
         if error is not None:
             return error
@@ -163,9 +163,9 @@ def mispPostRequest(server, url, data={}, rawResponse=False, nocache=True, timeo
     full_url = urljoin(server.url, url)
     try:
         if nocache:
-            response = requestSession.post(full_url, json=data, headers=headers, verify=(not getattr(server, 'skip_ssl', True)), timeout=mispTimeout(timeout))
+            response = requestSession.post(full_url, json=data, headers=headers, verify=(not getattr(server, 'skip_ssl', False)), timeout=mispTimeout(timeout))
         else:
-            response = requestMISPSession.post(full_url, json=data, headers=headers, verify=(not getattr(server, 'skip_ssl', True)), timeout=mispTimeout(timeout))
+            response = requestMISPSession.post(full_url, json=data, headers=headers, verify=(not getattr(server, 'skip_ssl', False)), timeout=mispTimeout(timeout))
         error = handleStatusCode(response)
         if error is not None:
             if rawResponse:
@@ -205,7 +205,7 @@ def mispRawRequest(server, method, url, data=None, timeout=None, max_bytes=None,
     }
     try:
         response = getRequestPSession().request(method, urljoin(server.url, url), json=data, headers=headers,
-                                                verify=(not getattr(server, 'skip_ssl', True)),
+                                                verify=(not getattr(server, 'skip_ssl', False)),
                                                 timeout=mispTimeout(timeout), stream=max_bytes is not None,
                                                 allow_redirects=allow_redirects)
         if max_bytes is not None and not readCapped(response, max_bytes):
