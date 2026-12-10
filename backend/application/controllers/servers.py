@@ -427,7 +427,9 @@ def restQuery(user, server_id):
     from application.controllers.websocket import socketEmitter
     import application.models.jobRunner as jobRunner
     from application.models.jobUnits import restQuery as sendRestQuery
-    body = request.json or {}
+    body = request.json
+    if not isinstance(body, dict) or not body.get('url'):
+        abort(400, 'Expected a JSON object with a url')
     queryURL, queryData, queryMethod = body.get('url'), body.get('data'), (body.get('method') or 'GET').upper()
     server = serverModel.getForUser(user, server_id)
     if server is None:
