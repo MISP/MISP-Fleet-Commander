@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A reference server: what a baseline could take from one of the user's servers. Its settings come from its last
-snapshot; its taxonomies, galaxies, object templates, organisations, sharing groups and custom galaxies (with their
-clusters) are listed from MISP on request, so that rules can be picked from what the server has now"""
+snapshot; its taxonomies, warninglists, galaxies, object templates, organisations, sharing groups and custom galaxies
+(with their clusters) are listed from MISP on request, so that rules can be picked from what the server has now"""
 
 import asyncio
 from typing import Any, Dict, List, Optional
@@ -23,6 +23,7 @@ MAX_CUSTOM_GALAXIES = 100
 # Rule type → the MISP index listing its items
 INDEXES = {
     'taxonomy_enabled': mispOps.TAXONOMY_INDEX,
+    'warninglist_enabled': mispOps.WARNINGLIST_INDEX,
     'galaxy_enabled': mispOps.GALAXY_INDEX,
     'object_template_active': mispOps.OBJECT_TEMPLATE_INDEX,
     'organisation': mispOps.ORGANISATION_INDEX,
@@ -67,6 +68,21 @@ def taxonomyList(records: list) -> list:
     descriptions = {record.get('namespace'): record.get('description') for record in records}
     return byLabel([item(namespace, namespace, taxonomy['enabled'], descriptions.get(namespace))
                     for namespace, taxonomy in mispOps.parseTaxonomies(records).items()])
+
+
+WARNINGLIST_CATEGORIES = {'false_positive': 'False positives', 'known': 'Known identifiers'}
+
+
+def warninglistCategory(category: str) -> str:
+    return WARNINGLIST_CATEGORIES.get(category) or category.replace('_', ' ').capitalize()
+
+
+def warninglistList(records: list) -> list:
+    """Warninglists by name, grouped by category. Custom lists (made on a server) have names of their own: they show
+    for the servers holding them"""
+    return byLabel([item(key, warninglist['name'], warninglist['enabled'], warninglist['description'],
+                         warninglistCategory(warninglist['category']))
+                    for key, warninglist in mispOps.parseWarninglists(records).items()])
 
 
 def galaxyList(records: list) -> list:
@@ -144,6 +160,7 @@ STRUCTURED_LISTS = {
 
 BUILDERS = {
     'taxonomy_enabled': taxonomyList,
+    'warninglist_enabled': warninglistList,
     'galaxy_enabled': galaxyList,
     'object_template_active': templateList,
 }

@@ -92,6 +92,10 @@ def pluginUnit(server: Server, params: dict, quick: bool = False) -> UnitResult:
         return UnitResult(False, summary=f'Unknown plugin `{pluginID}`')
     if not plugin.get('features', {}).get(feature):
         return UnitResult(False, summary=f'Plugin `{pluginID}` has no {"quick action" if quick else "action"}')
+    # A job runs on its user's own servers: the owner's setting is the job user's. Checked again here for a job
+    # queued, or retried, after the plugin was turned off
+    if not pluginsModel.isEnabledFor(server.user_id, plugin):
+        return UnitResult(False, summary=pluginsModel.notEnabledMessage(plugin))
     doIt = pluginsModel.doQuickAction if quick else pluginsModel.doAction
     return fromPluginResponse(doIt(server, plugin, params.get('data')))
 
@@ -181,7 +185,16 @@ def editConnectionUnit(server: Server, params: dict) -> UnitResult:
     remoteServerID = params.get('remote_server_id')
     if not isinstance(remoteServerID, int):
         return UnitResult(False, summary='A sync connection ID is required')
-    return requestUnit(editConnection(server, remoteServerID, params.get('payload') or {}))
+    payload = params.get('payload') or {}
+    response = editConnection(server, remoteServerID, payload)
+    # MISP saves the entry, then fails to encode its answer when it encrypts sync keys: the entry as listed now says
+    # whether the change took
+    if response.get('status_code') == 500 and isinstance(payload, dict):
+        from application.models import syncLinkMisp
+        if syncLinkMisp.editTook(server, remoteServerID, payload):
+            return UnitResult(True, http_status=500, summary='Saved (MISP failed after saving it: HTTP 500)',
+                              response=response)
+    return requestUnit(response)
 
 
 def organisationCopyUnit(server: Server, params: dict) -> UnitResult:
@@ -207,6 +220,11 @@ def eventTraceUnit(server: Server, params: dict) -> UnitResult:
     return eventTrace.unit(server, params)
 
 
+def syncNowUnit(server: Server, params: dict) -> UnitResult:
+    from application.models import syncNow
+    return syncNow.unit(server, params)
+
+
 EXECUTORS: Dict[str, Callable[[Server, dict], UnitResult]] = {
     'plugin_action': pluginActionUnit,
     'plugin_quick_action': pluginQuickActionUnit,
@@ -218,6 +236,7 @@ EXECUTORS: Dict[str, Callable[[Server, dict], UnitResult]] = {
     'sharing_group_copy': sharingGroupCopyUnit,
     'mispql_query': mispqlQueryUnit,
     'event_trace': eventTraceUnit,
+    'sync_now': syncNowUnit,
 }
 # Executors that keep data under their job's ID (a query's rows), and so are given it
 WITH_JOB_ID = ('mispql_query',)

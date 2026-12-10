@@ -3,6 +3,7 @@
 export const TYPE_META = {
     setting: { label: "Setting", icon: "fas fa-sliders", keyLabel: "Setting" },
     taxonomy_enabled: { label: "Taxonomy", icon: "fas fa-tags", keyLabel: "Taxonomy" },
+    warninglist_enabled: { label: "Warninglist", icon: "fas fa-list-check", keyLabel: "Warninglist" },
     galaxy_enabled: { label: "Galaxy", icon: "fas fa-meteor", keyLabel: "Galaxy" },
     object_template_active: { label: "Object template", icon: "fas fa-cubes", keyLabel: "Object template" },
     version_min: { label: "MISP version", icon: "fas fa-code-branch", keyLabel: null },
@@ -12,7 +13,7 @@ export const TYPE_META = {
 }
 
 // Enabled or disabled
-export const CONTENT_TYPES = ["taxonomy_enabled", "galaxy_enabled", "object_template_active"]
+export const CONTENT_TYPES = ["taxonomy_enabled", "warninglist_enabled", "galaxy_enabled", "object_template_active"]
 // Present and as described: the expected value is an object taken from a reference server
 export const ITEM_TYPES = ["organisation", "sharing_group", "custom_galaxy"]
 // Listed from MISP by a content check
@@ -224,6 +225,7 @@ export function ruleCountText(count) {
 const TYPE_COUNT_NOUNS = {
     setting: ["setting", "settings"],
     taxonomy_enabled: ["taxonomy", "taxonomies"],
+    warninglist_enabled: ["warninglist", "warninglists"],
     galaxy_enabled: ["galaxy", "galaxies"],
     object_template_active: ["object template", "object templates"],
     version_min: ["minimum version", "minimum versions"],

@@ -33,7 +33,7 @@
 
                         <b-dropdown-form @submit.stop.prevent="() => {}">
                             <b-form-group
-                                label="Search tags"
+                                label="Search"
                                 label-for="tag-search-input"
                                 label-cols-md="auto"
                                 class="mb-0"

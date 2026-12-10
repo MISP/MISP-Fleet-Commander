@@ -1,8 +1,8 @@
 from flask import Blueprint, request, jsonify
 # from flask import current_app as app
+import application
 from application import flaskApp
 from application.DBModels import Server
-from application import loadedPlugins
 from application.marshmallowSchemas import pluginsSchema
 import application.models.servers as serverModel
 import application.models.plugins as pluginsModel
@@ -15,15 +15,19 @@ BPplugins = Blueprint('plugins', __name__)
 @BPplugins.route('/plugins/index', methods=['GET'])
 @token_required
 def index(user):
-    plugins = loadedPlugins
-    return pluginsSchema.dump(plugins)
+    # Every loaded plugin, enabled or not: the Plugins page lists them so that the user can enable them
+    return pluginsSchema.dump(application.loadedPlugins or [])
+
+
+def enabledPlugins(user) -> list:
+    return pluginsModel.enabledFor(application.loadedPlugins or [], user.id)
 
 @BPplugins.route('/plugins/indexValues/<int:fleet_id>', methods=['GET'])
 @token_required
 def indexValues(user, fleet_id=None):
     servers = serverModel.indexForUser(user, fleet_id)
     if servers:
-        allIndexValues = pluginsModel.getAllIndexValues(loadedPlugins, servers)
+        allIndexValues = pluginsModel.getAllIndexValues(enabledPlugins(user), servers)
         return allIndexValues
     else:
         return jsonify([])
@@ -33,7 +37,7 @@ def indexValues(user, fleet_id=None):
 def viewValues(user, server_id):
     server = serverModel.getForUser(user, server_id)
     if server:
-        allViewValues = pluginsModel.getAllViewValues(loadedPlugins, server)
+        allViewValues = pluginsModel.getAllViewValues(enabledPlugins(user), server)
         return allViewValues
     else:
         return jsonify([])
@@ -41,7 +45,6 @@ def viewValues(user, server_id):
 
 def runPluginInline(user, server_id, plugin_id, quick):
     """Run a plugin's action on one server, recorded as a one-server job. Answers in the plugin response format"""
-    import application
     from application.controllers.websocket import socketEmitter
     import application.models.jobRunner as jobRunner
     server = serverModel.getForUser(user, server_id)
@@ -50,6 +53,8 @@ def runPluginInline(user, server_id, plugin_id, quick):
     plugin = pluginsModel.getPluginFromID(application.loadedPlugins or [], plugin_id)
     if plugin is None:
         return jsonify({'status': 'fail', 'data': {}, 'error': [f'Unknown plugin `{plugin_id}`']}), 404
+    if not pluginsModel.isEnabledFor(user.id, plugin):
+        return jsonify({'status': 'fail', 'data': {}, 'error': [pluginsModel.notEnabledMessage(plugin)]}), 403
     if quick:
         kind, label = 'plugin_quick_action', plugin['quickActionMeta']['quickActionName']
     else:
@@ -66,11 +71,12 @@ def runPluginInline(user, server_id, plugin_id, quick):
 def actionParameters(user, plugin_id):
     """The action's parameters for the servers it is about to run on (`{"server_ids": [...]}`), for plugins whose
     choices are listed from the servers themselves"""
-    import application
     import application.models.userJobs as userJobs
     plugin = pluginsModel.getPluginFromID(application.loadedPlugins or [], plugin_id)
     if plugin is None or not plugin['features'].get('action'):
         return jsonify({'error': f'Unknown plugin `{plugin_id}`'}), 404
+    if not pluginsModel.isEnabledFor(user.id, plugin):
+        return jsonify({'error': pluginsModel.notEnabledMessage(plugin)}), 403
     try:
         body = request.get_json(silent=True)
         serverIds = userJobs.parseServerIds(body.get('server_ids') if isinstance(body, dict) else None)
@@ -82,6 +88,34 @@ def actionParameters(user, plugin_id):
     except Exception as e:
         flaskApp.logger.error('actionParameters failed for plugin {0}. Error: {1}'.format(plugin_id, str(e)))
         return jsonify({'error': f'Could not get the parameters of `{plugin_id}`: {e}'}), 500
+
+
+@BPplugins.route('/plugins/preview/<plugin_id>', methods=['POST'])
+@token_required
+def preview(user, plugin_id):
+    """What the action would do on each server (`{"server_ids": [...], "data": {...}}`), before it runs"""
+    import application.models.userJobs as userJobs
+    plugin = pluginsModel.getPluginFromID(application.loadedPlugins or [], plugin_id)
+    if plugin is None or not plugin['features'].get('action') or not plugin['features'].get('preview'):
+        return jsonify({'error': f'Unknown plugin `{plugin_id}`, or it has no preview'}), 404
+    if not pluginsModel.isEnabledFor(user.id, plugin):
+        return jsonify({'error': pluginsModel.notEnabledMessage(plugin)}), 403
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    data = body.get('data') if body.get('data') is not None else {}
+    if not isinstance(data, dict):
+        return jsonify({'error': '`data` must be an object'}), 400
+    try:
+        servers = userJobs.ownedServers(user, userJobs.parseServerIds(body.get('server_ids')))
+    except userJobs.JobError as e:
+        return jsonify({'error': e.message}), e.status
+    try:
+        return jsonify(pluginsModel.getPreview(plugin, servers, data))
+    except pluginsModel.PreviewError as e:
+        return jsonify({'error': e.message}), 400
+    except Exception as e:
+        flaskApp.logger.error('preview failed for plugin {0}. Error: {1}'.format(plugin_id, str(e)))
+        return jsonify({'error': f'Could not preview `{plugin_id}`: {e}'}), 500
 
 
 @BPplugins.route('/plugins/doAction/<int:server_id>/<plugin_id>', methods=['POST'])
@@ -101,7 +135,7 @@ def doQuickAction(user, server_id, plugin_id):
 def notifications(user, server_id):
     server = serverModel.getForUser(user, server_id)
     if server:
-        allNotifications = pluginsModel.getAllNotifications(loadedPlugins, server)
+        allNotifications = pluginsModel.getAllNotifications(enabledPlugins(user), server)
         return allNotifications
     else:
         return jsonify([])

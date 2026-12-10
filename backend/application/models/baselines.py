@@ -60,6 +60,13 @@ RULE_TYPES = {
         'comparators': ('eq',),
         'remediable': True,
     },
+    'warninglist_enabled': {
+        'label': 'Warninglist enabled',
+        'key': 'name',
+        'expected': 'boolean',
+        'comparators': ('eq',),
+        'remediable': True,
+    },
     'galaxy_enabled': {
         'label': 'Galaxy enabled',
         'key': 'uuid',
@@ -427,6 +434,9 @@ def validateRule(payload: Any, settings: FleetSettings) -> dict:
             key = key.lower()
             if not UUID.match(key):
                 raise BaselineError('`key` must be the UUID of the item', field='key')
+        elif type == 'warninglist_enabled':
+            # Keyed as the snapshot keys them: names have spaces, and no case
+            key = key.lower()
         elif not NAMESPACE.match(key):
             raise BaselineError('`key` must be a taxonomy namespace, such as `tlp`', field='key')
         expected = asBoolean(True if expected is None else expected)

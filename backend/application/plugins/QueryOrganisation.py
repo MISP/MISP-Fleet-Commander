@@ -9,6 +9,7 @@ class QueryOrganisation(BasePlugin):
     name = 'Query Organisation'
     description = 'Allow to query a server to check if the organisation exists'
     icon = 'fas fa-building'
+    category = 'Users & organisations'
     action_parameters = [
         PluginResponse.genActionParameter(
             'org_name_or_uuid',

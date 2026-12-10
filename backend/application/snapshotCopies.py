@@ -7,7 +7,8 @@ need less read a copy:
 - the **light** copy is what lists show (the fleet table, the Strategic View, the Connections page): the API user,
   usage, sync connections, the status parts of the diagnostics and the two settings they read;
 - the **slim** copy is what health rules and the Strategic View's map read: every section, but of the diagnostics
-  only their status parts and, of each setting, its name, its value and whether MISP hides it.
+  only their status parts, the state of MISP's database updates and, of each setting, its name, its value and whether
+  MISP hides it.
 """
 
 LIGHT_SNAPSHOT_SECTIONS = ('serverUser', 'serverUsage', 'connectedServers')
@@ -15,6 +16,11 @@ LIGHT_SNAPSHOT_SECTIONS = ('serverUser', 'serverUsage', 'connectedServers')
 STATUS_SERVER_SETTINGS = ('version', 'proxyStatus', 'zmqStatus', 'moduleStatus', 'workers', 'backgroundJobsStatus',
                           '_latency', '_status_code', 'error', 'message', 'name')
 LIGHT_SERVER_SETTINGS = STATUS_SERVER_SETTINGS
+# What the slim copy keeps of the schema diagnostic: the state of MISP's database updates, without the table, column
+# and index listings that make it large
+SCHEMA_STATUS_FIELDS = ('actual_db_version', 'expected_db_version', 'update_locked', 'remaining_lock_time',
+                        'update_fail_number_reached', 'migrations_pending', 'migrations_pending_ids',
+                        'migrations_failed', 'migrations_failed_ids', 'error')
 LIGHT_FINAL_SETTINGS = ('MISP.uuid', 'MISP.background_jobs')
 # What the slim copy keeps of each setting: baselines can name any setting, so every setting stays
 SLIM_SETTING_FIELDS = ('setting', 'value', 'redacted')
@@ -63,5 +69,8 @@ def slim(info):
                 for entry in entries]
         elif 'finalSettings' in settings:
             reduced['finalSettings'] = entries
+        schema = settings.get('dbSchemaDiagnostics')
+        if isinstance(schema, dict):
+            reduced['dbSchemaDiagnostics'] = {key: schema[key] for key in SCHEMA_STATUS_FIELDS if key in schema}
         result['serverSettings'] = reduced
     return dict(info, query_result=result, slim=True)

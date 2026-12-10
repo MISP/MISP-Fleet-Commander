@@ -361,7 +361,7 @@ class HealthAck(BaseModel):
 
 JOB_KINDS = ('plugin_action', 'plugin_quick_action', 'rest_query', 'baseline_remediation', 'server_management',
              'edit_connection', 'organisation_copy', 'sharing_group_copy', 'mispql_query', 'event_trace',
-             'sync_link')
+             'sync_link', 'sync_now')
 JOB_STATUSES = ('queued', 'running', 'done', 'partial', 'failed', 'cancelled')
 # `pending` until the server's unit is over; the others are final
 JOB_RESULT_STATUSES = ('pending', 'ok', 'error', 'skipped', 'cancelled')
@@ -489,8 +489,8 @@ class JobResult(BaseModel):
     job = db.relationship('Job', back_populates='results')
 
 
-BASELINE_RULE_TYPES = ('setting', 'taxonomy_enabled', 'galaxy_enabled', 'object_template_active', 'version_min',
-                       'organisation', 'sharing_group', 'custom_galaxy')
+BASELINE_RULE_TYPES = ('setting', 'taxonomy_enabled', 'warninglist_enabled', 'galaxy_enabled', 'object_template_active',
+                       'version_min', 'organisation', 'sharing_group', 'custom_galaxy')
 BASELINE_COMPARATORS = ('eq', 'gte', 'lte')
 BASELINE_SEVERITIES = ('info', 'warning', 'critical')
 

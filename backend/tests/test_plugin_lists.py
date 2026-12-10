@@ -172,10 +172,12 @@ def fleet(db, make_user):
 
 
 @pytest.fixture()
-def loaded(monkeypatch):
+def loaded(monkeypatch, fleet, enable_plugins):
     import application
     from application.plugins.LiveMode import LiveMode
     from application.plugins.ToggleTaxonomy import ToggleTaxonomy
+    (owner, other), servers = fleet
+    enable_plugins(owner, "toggle-taxonomy")
 
     def entry(plugin):
         return {"id": plugin.id, "name": plugin.name, "features": plugin.introspection(), "instance": plugin,

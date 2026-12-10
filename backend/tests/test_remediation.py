@@ -25,17 +25,28 @@ class FakeMisp:
         if name not in self.keeps:
             self.settings[name] = value
 
+    def records(self, url):
+        """MISP wraps the warninglists in an object"""
+        answer = self.answers[url]
+        return answer["Warninglists"] if isinstance(answer, dict) else answer
+
     def listing(self, server, url, model, what):
-        return [record[model] for record in copy.deepcopy(self.answers[url])]
+        return [record[model] for record in copy.deepcopy(self.records(url))]
 
     def setFlag(self, url, model, id, field, value):
-        for record in self.answers[url]:
+        for record in self.records(url):
             if str(record[model]["id"]) == str(id):
                 record[model][field] = value
 
     def setTaxonomyEnabled(self, server, id, enabled):
         self.writes.append(("taxonomy", id, enabled))
         self.setFlag("/taxonomies/index", "Taxonomy", id, "enabled", enabled)
+
+    def setWarninglistsEnabled(self, server, ids, enabled):
+        for id in ids:
+            self.writes.append(("warninglist", id, enabled))
+            self.setFlag("/warninglists/index", "Warninglist", id, "enabled", enabled)
+        return f"{len(ids)} warninglist(s) {'enabled' if enabled else 'disabled'}"
 
     def setGalaxyEnabled(self, server, id, enabled):
         self.writes.append(("galaxy", id, enabled))
@@ -52,7 +63,8 @@ class FakeMisp:
 def misp(monkeypatch):
     from application.models import mispOps
     fake = FakeMisp()
-    for name in ("getSetting", "editSetting", "listing", "setTaxonomyEnabled", "setGalaxyEnabled",
+    for name in ("getSetting", "editSetting", "listing", "setTaxonomyEnabled", "setWarninglistsEnabled",
+                 "setGalaxyEnabled",
                  "toggleObjectTemplate"):
         monkeypatch.setattr(mispOps, name, getattr(fake, name))
     return fake
@@ -185,6 +197,23 @@ def test_confirming_by_servers_and_rules(fleet, client, auth_headers, published,
         assert client.post(url, json=body, headers=headers).status_code == 400, body
 
 
+def test_preview_warninglists(fleet, client, auth_headers, published):
+    user, theFleet, (beta, alpha) = fleet
+    headers = auth_headers(user)
+    driftingFleet(client, headers, theFleet, beta, alpha)
+    fastly, dns, missing = addRules(
+        client, headers, theFleet,
+        {"type": "warninglist_enabled", "key": "Fastly IPv4"},
+        {"type": "warninglist_enabled", "key": "List of known IPv4 public DNS resolvers", "expected": False},
+        {"type": "warninglist_enabled", "key": "No such list"})[-3:]
+    [server] = preview(client, headers, theFleet, rule_ids=[fastly["id"], dns["id"], missing["id"]])["servers"]
+    items = {item["rule_id"]: item for item in server["items"]}
+    assert (items[fastly["id"]]["action"], items[fastly["id"]]["current"]) == ("apply", False)
+    assert items[dns["id"]]["action"] == "apply"
+    assert items[missing["id"]]["action"] == "manual"
+    assert items[missing["id"]]["reason"] == "Not on this server: update its warninglists in MISP first"
+
+
 def test_the_unit_fixes_checks_and_updates_the_snapshot(fleet, client, auth_headers, misp, published):
     from application.models.baselineRemediation import remediationUnit
     user, theFleet, (beta, alpha) = fleet
@@ -194,6 +223,12 @@ def test_the_unit_fixes_checks_and_updates_the_snapshot(fleet, client, auth_head
     misp.keeps = {"Security.password_policy_length"}
     misp.answers["/taxonomies/index"][1]["Taxonomy"]["enabled"] = False
     plan = [
+        {"rule_id": 990, "type": "warninglist_enabled", "key": "fastly ipv4", "label": "Fastly IPv4",
+         "comparator": "eq", "expected": True},
+        {"rule_id": 991, "type": "warninglist_enabled", "key": "list of known ipv4 public dns resolvers", "label": "",
+         "comparator": "eq", "expected": True},
+        {"rule_id": 992, "type": "warninglist_enabled", "key": "no such list", "label": "", "comparator": "eq",
+         "expected": True},
         {"rule_id": live["id"], "type": "setting", "key": "MISP.live", "label": "", "comparator": "eq", "expected": True},
         {"rule_id": correlation["id"], "type": "setting", "key": "MISP.correlation_limit", "label": "",
          "comparator": "eq", "expected": 20},
@@ -218,10 +253,14 @@ def test_the_unit_fixes_checks_and_updates_the_snapshot(fleet, client, auth_head
     from application.models.jobs import redact
     assert {"key": "Security.password_policy_length", "value": "8"} in redact(unit.before)
     assert outcomes[pap["id"]]["status"] == "fixed" and outcomes[pap["id"]]["after"] is True
+    assert outcomes[990]["status"] == "fixed" and outcomes[990]["after"] is True
+    assert ("warninglist", 8, True) in misp.writes
+    assert outcomes[991]["status"] == "already" and ("warninglist", 7, True) not in misp.writes
+    assert outcomes[992] == {**outcomes[992], "status": "error", "message": "Not on this server"}
     assert outcomes[998] == {**outcomes[998], "status": "error", "message": "Not on this server"}
     assert outcomes[997]["status"] == "fixed" and outcomes[997]["after"] is False
     assert unit.ok is False
-    assert unit.summary.startswith("3 fixed, 1 already as expected, 2 failed")
+    assert unit.summary.startswith("4 fixed, 2 already as expected, 3 failed")
     assert ("setting", "MISP.correlation_limit", 20) not in misp.writes
     assert published == [beta.id]
 

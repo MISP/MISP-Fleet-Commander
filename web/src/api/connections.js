@@ -41,6 +41,15 @@ export default {
                     common.handleError(error, errorCb)
                 })
     },
+    // Pull or push now on a sync connection of the server: `{direction, technique, event?}` → `{job_id, job}` (a job
+    // of kind `sync_now`)
+    syncNow(server_id, remote_server_id, body) {
+        return new Promise((resolve, reject) => {
+            common.getClient().post(`/servers/syncNow/${server_id}/${remote_server_id}`, body)
+                .then((response) => resolve(response.data))
+                .catch((error) => common.handleError(error, reject))
+        })
+    },
     setPushRules(server_id, remote_server_id, payload, cb, errorCb) {
         const url = `${urls.edit}/${server_id}/${remote_server_id}`
         const pushPayload = {

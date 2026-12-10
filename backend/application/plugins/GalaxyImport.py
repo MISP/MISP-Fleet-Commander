@@ -8,7 +8,8 @@ from application.models.plugins import BasePlugin, ErrorPluginResponse, PluginRe
 class GalaxyImport(BasePlugin):
     name = 'Galaxy Import'
     description = 'Call the /galaxies/import endpoint with the provided data'
-    icon = 'fas fa-globe'
+    icon = 'fas fa-file-import'
+    category = 'Libraries'
     action_parameters = [
         PluginResponse.genActionParameter('payload', 'textarea', 'Galaxy JSON', 'The JSON of the Galaxy to import', '[{"GalaxyCluster": { ...'),
     ]

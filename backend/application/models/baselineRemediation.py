@@ -42,6 +42,8 @@ def manualReason(baselineRule: dict, result, entries: Dict[str, dict], server=No
     if baselineRule['type'] in drift.STRUCTURED_TYPES:
         return None  # Created when missing
     if result.actual is None:
+        if baselineRule['type'] == 'warninglist_enabled':
+            return 'Not on this server: update its warninglists in MISP first'
         return 'Not on this server: update its taxonomies, galaxies or object templates in MISP first'
     return None
 
@@ -225,6 +227,7 @@ def startForUser(user, fleet_id: int, pairs: Any = None, server_ids: Any = None,
 
 TOGGLE_INDEXES = {
     'taxonomy_enabled': mispOps.TAXONOMY_INDEX,
+    'warninglist_enabled': mispOps.WARNINGLIST_INDEX,
     'galaxy_enabled': mispOps.GALAXY_INDEX,
     'object_template_active': mispOps.OBJECT_TEMPLATE_INDEX,
 }
@@ -283,6 +286,8 @@ def parsedContent(type: str, records: list) -> Dict[str, dict]:
     """key → {id, enabled} for any content type"""
     if type == 'taxonomy_enabled':
         return mispOps.parseTaxonomies(records)
+    if type == 'warninglist_enabled':
+        return mispOps.parseWarninglists(records)
     if type == 'galaxy_enabled':
         return mispOps.parseGalaxies(records)
     return {uuid: {**template, 'enabled': template['active']}
@@ -431,6 +436,8 @@ def applyContent(server, item: dict, cache: ContentCache) -> dict:
         return {'status': ALREADY, 'before': before, 'after': before}
     if type == 'taxonomy_enabled':
         mispOps.setTaxonomyEnabled(server, found['id'], expected)
+    elif type == 'warninglist_enabled':
+        mispOps.setWarninglistsEnabled(server, [found['id']], expected)
     elif type == 'galaxy_enabled':
         mispOps.setGalaxyEnabled(server, found['id'], expected)
     else:

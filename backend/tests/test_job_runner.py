@@ -353,11 +353,12 @@ def test_a_partial_plugin_success_is_an_error_unit():
     assert unit.summary == "Successfully disabled 1 taxonomies. 1 taxonomies could not be updated (pap - HTTP 403 Forbidden)"
 
 
-def test_a_plugin_unit_runs_the_plugin_action(db, fleet, monkeypatch):
+def test_a_plugin_unit_runs_the_plugin_action(db, fleet, monkeypatch, enable_plugins):
     import application
     import application.models.jobUnits as jobUnits
     from application.models.plugins import SuccessPluginResponse
     user, theFleet, servers = fleet
+    enable_plugins(user, "fake")
     seen = []
 
     class Plugin:
@@ -373,10 +374,11 @@ def test_a_plugin_unit_runs_the_plugin_action(db, fleet, monkeypatch):
     assert jobUnits.pluginActionUnit(servers[0], {"plugin_id": "nope"}).summary == "Unknown plugin `nope`"
 
 
-def test_a_plugin_that_raises_is_a_failed_unit(db, fleet, monkeypatch):
+def test_a_plugin_that_raises_is_a_failed_unit(db, fleet, monkeypatch, enable_plugins):
     import application
     import application.models.jobUnits as jobUnits
     user, theFleet, servers = fleet
+    enable_plugins(user, "boom")
 
     class Plugin:
         def action(self, server, data):
@@ -423,10 +425,12 @@ def jobsOf(user):
     return Job.query.filter_by(user_id=user.id).order_by(Job.created).all()
 
 
-def test_a_plugin_action_from_the_server_page_is_recorded(db, fleet, client, auth_headers, monkeypatch):
+def test_a_plugin_action_from_the_server_page_is_recorded(db, fleet, client, auth_headers, monkeypatch,
+                                                         enable_plugins):
     import application
     from application.models.plugins import FailPluginResponse
     user, theFleet, servers = fleet
+    enable_plugins(user, "fake")
 
     class Plugin:
         def action(self, server, data):
@@ -514,6 +518,55 @@ def test_a_refused_connection_edit_is_reported_and_recorded(db, fleet, client, a
         ("edit_connection", "failed", "Edit the sync connection to Partner on misp-0")
     assert refused.params["payload"]["authkey"] == "***"
     assert saved.status == "done"
+
+
+class Listing:
+    """`/servers/index` as syncLinkMisp reads it: the raw response's content"""
+    def __init__(self, entries):
+        import json
+        self.status_code, self.content = 200, json.dumps([{"Server": entry, "RemoteOrg": {}} for entry in entries]).encode()
+
+
+INDEXED = {"id": "4", "name": "Partner", "url": "https://partner.test", "push": True, "pull": False,
+           "remote_org_id": "2", "push_rules": '{"tags":{"OR":[],"NOT":["tlp:red"]},"orgs":{"OR":[],"NOT":[]}}'}
+
+
+@pytest.mark.parametrize("sent, listed, saved", [
+    # Written as the edit form and the rules editor send it (wrapped in `Server`, numbers as text, rules as JSON text)
+    ({"Server": {"name": "Partner", "push": True, "remote_org_id": 2}}, INDEXED, True),
+    ({"Server": {"push_rules": '{"orgs": {"OR": [], "NOT": []}, "tags": {"OR": [], "NOT": ["tlp:red"]}}'}}, INDEXED,
+     True),
+    ({"name": "Partner", "url": "https://partner.test/", "push": "1"}, INDEXED, True),
+    # Not what MISP holds: the 500 stays a failure
+    ({"Server": {"name": "Partner", "push": False}}, INDEXED, False),
+    ({"Server": {"pull": True}}, None, False),
+    # Nothing that can be read back (a key alone): can't tell
+    ({"Server": {"authkey": "k" * 40}}, INDEXED, False),
+])
+def test_a_connection_edit_misp_saved_before_failing(db, fleet, client, auth_headers, monkeypatch, sent, listed, saved):
+    """MISP saves the entry, then answers HTTP 500 when it encrypts sync keys: the entry as listed says whether the
+    change took"""
+    import application.models.jobUnits as jobUnits
+    import application.models.servers as serverModel
+    import application.models.syncLinkMisp as syncLinkMisp
+    user, theFleet, servers = fleet
+    refreshed, listings = [], []
+    monkeypatch.setattr(serverModel, "refreshServerConnectionList", lambda *a: refreshed.append(a) or [])
+    monkeypatch.setattr(jobUnits, "mispPostRequest", lambda *a, **k: FakeResponse(
+        500, {"name": "An Internal Error Has Occurred.", "message": "An Internal Error Has Occurred."},
+        "Internal Server Error"))
+    monkeypatch.setattr(syncLinkMisp, "mispRawRequest", lambda server, method, url, **k: listings.append(url) or
+                        Listing([dict(INDEXED, id="3", name="Other"), listed] if listed else []))
+    response = client.post(f"/servers/editConnection/{servers[0].id}/4", json=sent, headers=auth_headers(user))
+    assert listings == ["/servers/index"]
+    [job] = jobsOf(user)
+    if saved:
+        assert response.status_code == 200 and refreshed == [(servers[0].id, 4)]
+        assert (job.status, job.results[0].summary) == ("done", "Saved (MISP failed after saving it: HTTP 500)")
+    else:
+        assert response.status_code == 502 and refreshed == []
+        assert response.get_json()["message"] == "MISP did not save the change: 500 Internal Server Error"
+        assert job.status == "failed"
 
 
 def test_only_post_rest_queries_are_recorded(db, fleet, client, auth_headers, monkeypatch):

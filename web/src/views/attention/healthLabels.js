@@ -31,6 +31,7 @@ export const RULE_LABELS = {
     workers_none: "No workers",
     workers_dead: "Dead workers",
     jobs_backlog: "Job backlog",
+    db_updates: "Database updates",
     zmq: "ZeroMQ not working",
     proxy: "Proxy not working",
     modules: "Modules unavailable",
@@ -130,4 +131,14 @@ export function countsText(counts) {
             return `${counts[severity]} ${counts[severity] === 1 ? meta.label.toLowerCase() : meta.plural}`
         })
         .join(", ")
+}
+
+// { ok, text } of an issue's fix: the plugin's answer (`{status, data: {message}, error}`), or the body of a refused
+// request (`{error}` from the plugin routes, `{message}` from others)
+export function fixOutcome(answer) {
+    const body = answer || {}
+    const errors = (Array.isArray(body.error) ? body.error : [body.error || body.message]).filter(Boolean)
+    const message = body.data && typeof body.data.message === "string" ? body.data.message : ""
+    const ok = body.status === "success" && errors.length === 0
+    return { ok, text: [message, ...errors].filter(Boolean).join(" ") || (ok ? "Done." : "The fix could not run.") }
 }

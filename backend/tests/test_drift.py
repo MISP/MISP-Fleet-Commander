@@ -18,6 +18,11 @@ TEMPLATE = "b7341729-5a8a-439f-a775-6d814da3c7b5"
 
 TAXONOMIES = [{"Taxonomy": {"id": "1", "namespace": "tlp", "enabled": True}},
               {"Taxonomy": {"id": "2", "namespace": "pap", "enabled": False}}]
+WARNINGLISTS = {"Warninglists": [
+    {"Warninglist": {"id": "7", "name": "List of known IPv4 public DNS resolvers", "category": "known",
+                     "description": "DNS", "enabled": True}},
+    {"Warninglist": {"id": "8", "name": "Fastly IPv4", "category": "false_positive", "description": "CDN",
+                     "enabled": False}}]}
 GALAXIES = [{"Galaxy": {"id": "155", "uuid": GALAXY, "name": "FireHOL IPsets", "namespace": "firehol-ipsets",
                         "type": "IPset", "enabled": True}}]
 TEMPLATES = [{"ObjectTemplate": {"id": "26", "uuid": TEMPLATE.upper(), "name": "btc-transaction", "version": "4",
@@ -40,6 +45,7 @@ SHARING_GROUPS = {"response": [{
 }]}
 CONTENT_ANSWERS = {
     "/taxonomies/index": TAXONOMIES,
+    "/warninglists/index": WARNINGLISTS,
     "/galaxies/index": GALAXIES,
     "/objectTemplates/index/all": TEMPLATES,
     "/organisations/index/scope:all": ORGANISATIONS,
@@ -72,8 +78,8 @@ def okStatus(version="3.0.0"):
 
 def contentState(**answers):
     from application.models.baselineDrift import contentState as build
-    types = ["taxonomy_enabled", "galaxy_enabled", "object_template_active"]
-    urls = ["/taxonomies/index", "/galaxies/index", "/objectTemplates/index/all"]
+    types = ["taxonomy_enabled", "warninglist_enabled", "galaxy_enabled", "object_template_active"]
+    urls = ["/taxonomies/index", "/warninglists/index", "/galaxies/index", "/objectTemplates/index/all"]
     return build(types, [copy.deepcopy(answers.get(url, CONTENT_ANSWERS[url])) for url in urls], now=1)
 
 
@@ -120,6 +126,10 @@ def test_each_rule_type_is_judged():
         rule(9, "taxonomy_enabled", "pap", True),
         rule(10, "taxonomy_enabled", "missing", False),
         rule(11, "galaxy_enabled", GALAXY, False),
+        rule(14, "warninglist_enabled", "list of known ipv4 public dns resolvers", True),
+        rule(15, "warninglist_enabled", "fastly ipv4", True),
+        rule(16, "warninglist_enabled", "no such list", False),
+        rule(17, "warninglist_enabled", "no such list", True),
         rule(12, "object_template_active", TEMPLATE, True),
         rule(13, "object_template_active", "00000000-0000-0000-0000-000000000000", True),
     ]
@@ -130,6 +140,7 @@ def test_each_rule_type_is_judged():
         6: ("match", "3.0.0"), 7: ("drift", "3.0.0"),
         8: ("match", True), 9: ("drift", False), 10: ("match", None),
         11: ("drift", True), 12: ("match", True), 13: ("drift", None),
+        14: ("match", True), 15: ("drift", False), 16: ("match", None), 17: ("drift", None),
     }
     assert results[4].reason == "This MISP does not report this setting"
     assert results[5].reason == "MISP hides this setting's value"
@@ -213,16 +224,18 @@ def test_drifting_rules_are_health_issues(fleet, client, auth_headers):
                      {"type": "setting", "key": "MISP.live", "expected": True, "severity": "critical",
                       "note": "Users must reach it"},
                      {"type": "taxonomy_enabled", "key": "pap"},
-                     {"type": "galaxy_enabled", "key": GALAXY, "expected": True, "severity": "info"})
+                     {"type": "galaxy_enabled", "key": GALAXY, "expected": True, "severity": "info"},
+                     {"type": "warninglist_enabled", "key": " Fastly IPv4 "})
 
     found = {issue["id"]: issue for issue in issues(client, headers, beta)}
-    assert sorted(found) == [f"baseline_drift:{beta.id}:{rules[0]['id']}", f"baseline_drift:{beta.id}:{rules[1]['id']}"]
+    assert sorted(found) == sorted(f"baseline_drift:{beta.id}:{rules[i]['id']}" for i in (0, 1, 3))
     live = found[f"baseline_drift:{beta.id}:{rules[0]['id']}"]
     assert (live["severity"], live["category"], live["title"]) == ("critical", "config", "MISP.live differs from the baseline")
     assert live["detail"] == "Expected true, found false. Users must reach it"
     assert live["action"] == {"kind": "open_baseline", "rule_id": rules[0]["id"]}
     assert live["evidence"]["actual"] is False
     assert found[f"baseline_drift:{beta.id}:{rules[1]['id']}"]["title"] == "Taxonomy pap should be enabled"
+    assert found[f"baseline_drift:{beta.id}:{rules[3]['id']}"]["title"] == "Warninglist fastly ipv4 should be enabled"
 
     # Content never listed on alpha: unknown, no issue
     assert issues(client, headers, alpha) == []
@@ -376,7 +389,7 @@ def test_reference_server_lists_settings_and_content(fleet, client, auth_headers
 
     body = client.get(f"/baselines/reference/{beta.id}", headers=headers).get_json()
     assert body["server"]["id"] == beta.id and body["version"] == "3.0.0" and body["unavailable"] is None
-    assert requested == [(beta.id, ["/taxonomies/index", "/galaxies/index", "/objectTemplates/index/all",
+    assert requested == [(beta.id, ["/taxonomies/index", "/warninglists/index", "/galaxies/index", "/objectTemplates/index/all",
                                     "/organisations/index/scope:all", "/sharing_groups/index/limit:9999"], 30)]
     settings = {entry["name"]: entry for entry in body["settings"]}
     assert settings["MISP.live"]["type"] == "boolean" and settings["MISP.live"]["server_specific"] is False
@@ -387,6 +400,11 @@ def test_reference_server_lists_settings_and_content(fleet, client, auth_headers
     assert content["taxonomy_enabled"]["items"] == [
         {"key": "pap", "label": "pap", "enabled": False, "description": "", "group": ""},
         {"key": "tlp", "label": "tlp", "enabled": True, "description": "Traffic Light Protocol", "group": ""}]
+    assert content["warninglist_enabled"]["items"] == [
+        {"key": "fastly ipv4", "label": "Fastly IPv4", "enabled": False, "description": "CDN",
+         "group": "False positives"},
+        {"key": "list of known ipv4 public dns resolvers", "label": "List of known IPv4 public DNS resolvers",
+         "enabled": True, "description": "DNS", "group": "Known identifiers"}]
     assert content["galaxy_enabled"] == {"error": "Could not list the galaxies: HTTP 500: Boom"}
     assert content["object_template_active"]["items"][0]["key"] == TEMPLATE
     assert content["object_template_active"]["items"][0]["enabled"] is True

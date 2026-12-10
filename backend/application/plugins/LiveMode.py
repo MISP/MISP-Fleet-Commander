@@ -8,7 +8,8 @@ from application.models.plugins import BasePlugin, ErrorPluginResponse, PluginRe
 class LiveMode(BasePlugin):
     name = 'Live Mode'
     description = 'Display and manage the status of MISP.live'
-    icon = 'fas fa-toggle-off'
+    icon = 'fas fa-tower-broadcast'
+    category = 'Server state'
     action_parameters = [
         PluginResponse.genActionParameter('enabled', 'select', 'Live Mode Status', 'Live Mode OFF prevent non-site-admin users to access the instance', None, [
             {'text': 'OFF', 'value': '0'},

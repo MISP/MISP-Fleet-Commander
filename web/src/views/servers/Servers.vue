@@ -888,13 +888,15 @@ export default {
                 },
             ]
 
-            contextualMenu.push(
-                {
-                    is_header: true,
-                    text: 'Plugin Quick Action',
-                    icon: "bolt",
-                }
-            )
+            if (this.quickActionPlugins.length > 0) {
+                contextualMenu.push(
+                    {
+                        is_header: true,
+                        text: 'Plugin Quick Action',
+                        icon: "bolt",
+                    }
+                )
+            }
             this.quickActionPlugins.forEach((plugin) => {
                 contextualMenu.push(
                     {
@@ -909,7 +911,7 @@ export default {
             return contextualMenu
         },
         genContextualMenuSelectionDropDown() {
-            const contextualMenu = [
+            const contextualMenu = this.quickActionPlugins.length === 0 ? [] : [
                 {
                     is_header: true,
                     text: 'Plugin Quick Action',

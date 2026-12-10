@@ -1,7 +1,7 @@
 from typing import List, Optional, Union
 from application.DBModels import Server
 from application.models import mispOps, pluginLists
-from application.models.plugins import BasePlugin, ErrorPluginResponse, FailPluginResponse, PluginResponse, toggleOutcome
+from application.models.plugins import BasePlugin, ErrorPluginResponse, FailPluginResponse, PluginResponse, toggleOutcome, PreviewError, selectedOnly
 
 
 STATUS = PluginResponse.genActionParameter('enabled', 'select', 'Status', 'Status `Enabled` ensures the galaxy is enabled.', None, [
@@ -17,18 +17,28 @@ def galaxyPicker(options: list) -> dict:
 class ToggleGalaxy(BasePlugin):
     name = 'Toggle Galaxy'
     description = 'Allow to enable or disable the selected galaxy'
-    icon = 'fas fa-toggle-off'
+    icon = 'fas fa-earth-americas'
+    category = 'Libraries'
     action_parameters = [STATUS, galaxyPicker([])]
 
     def actionParameters(self, servers: List[Server]) -> dict:
         listing = pluginLists.listAcross(servers, 'galaxy')
         return listing.parameters([STATUS, galaxyPicker(listing.options())])
 
+    def preview(self, servers: List[Server], data: dict) -> dict:
+        state = {'1': True, '0': False}.get(data.get('enabled'))
+        if state is None:
+            raise PreviewError('Choose whether the galaxies must be enabled or disabled')
+        picked = pluginLists.pickedValues(data.get('galaxies_uuid'))
+        if not picked:
+            raise PreviewError('Choose at least one of the galaxies')
+        return pluginLists.previewToggle(servers, 'galaxy', picked, state, mispOps.uuidKey)
+
     def action(self, server: Server, data: Optional[dict] = {}) -> Union[PluginResponse, List[PluginResponse]]:
         state = data.get('enabled', None)
         if state is not None:
             state = True if state == '1' else False
-        galaxies_uuid = data.get('galaxies_uuid', [])
+        galaxies_uuid = selectedOnly(data.get('galaxies_uuid', []), server, data)
         result = ToggleGalaxy.toggleGalaxies(server, state, galaxies_uuid)
         return result
 

@@ -24,6 +24,11 @@ def taxonomyItems(records: list) -> dict:
             for namespace, taxonomy in mispOps.parseTaxonomies(records).items()}
 
 
+def warninglistItems(records: list) -> dict:
+    return {key: {'enabled': warninglist['enabled']}
+            for key, warninglist in mispOps.parseWarninglists(records).items()}
+
+
 def galaxyItems(records: list) -> dict:
     return {uuid: {'enabled': galaxy['enabled'], 'name': galaxyLabel(galaxy['namespace'], galaxy['name'])}
             for uuid, galaxy in mispOps.parseGalaxies(records).items()}
@@ -63,6 +68,7 @@ def recordsOf(index):
 # `drift.CONTENT_SECTIONS`
 CONTENT_INDEXES = {
     'taxonomy_enabled': (mispOps.TAXONOMY_INDEX[0], recordsOf(mispOps.TAXONOMY_INDEX), taxonomyItems),
+    'warninglist_enabled': (mispOps.WARNINGLIST_INDEX[0], recordsOf(mispOps.WARNINGLIST_INDEX), warninglistItems),
     'galaxy_enabled': (mispOps.GALAXY_INDEX[0], recordsOf(mispOps.GALAXY_INDEX), galaxyItems),
     'object_template_active': (mispOps.OBJECT_TEMPLATE_INDEX[0], recordsOf(mispOps.OBJECT_TEMPLATE_INDEX),
                                templateItems),

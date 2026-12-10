@@ -97,6 +97,58 @@ def toggleOutcome(done: str, noun: str, successes: List[str], errors: List[str],
     return SuccessPluginResponse(data, errors) if successes else FailPluginResponse(data, errors)
 
 
+class PreviewError(Exception):
+    """A form the plugin can't preview (a missing field, say): its message is shown to the user"""
+
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.message = message
+
+
+def previewItem(key, label: str, detail: str = '', optional: bool = False, flag: Optional[str] = None,
+                action: Optional[str] = None) -> dict:
+    """One thing a preview lists on a server. `optional`: a change left out unless the user ticks it. `flag`: a short
+    warning shown next to it (`sync account`). `action`: what the run would do to it, when `detail` says how it is"""
+    item = {'key': str(key), 'label': label, 'detail': detail}
+    if optional:
+        item['optional'] = True
+    if flag:
+        item['flag'] = flag
+    if action:
+        item['action'] = action
+    return item
+
+
+def previewEntry(server: Server, change: Optional[List[dict]] = None, unchanged: Optional[List[dict]] = None,
+                 impossible: Optional[List[dict]] = None, error: Optional[str] = None) -> dict:
+    """A server's part of a preview: what would change, what already is as asked, what can't be done there. `error`:
+    the server could not be previewed at all"""
+    entry = {'server_id': server.id, 'name': server.name, 'change': change or [], 'unchanged': unchanged or [],
+             'impossible': impossible or []}
+    if error:
+        entry['error'] = error
+    return entry
+
+
+def selectionFor(server: Server, data: Optional[dict]) -> Optional[List[str]]:
+    """The keys of the changes picked on this server in the preview the run follows, or None when the run follows
+    no preview (a job made through the API). A run never acts beyond them"""
+    selection = (data or {}).get('preview_selection')
+    if not isinstance(selection, dict):
+        return None
+    keys = selection.get(str(server.id), selection.get(server.id, []))
+    return [str(key) for key in keys] if isinstance(keys, list) else []
+
+
+def selectedOnly(values, server: Server, data: Optional[dict]) -> list:
+    """The values the run may act on, on this server: those picked in the preview when the run follows one"""
+    selection = selectionFor(server, data)
+    values = values if isinstance(values, list) else []
+    if selection is None:
+        return values
+    return [value for value in values if isinstance(value, str) and value.strip() in selection]
+
+
 class PluginNotification:
 
     class Severity:
@@ -140,6 +192,8 @@ class BasePlugin:
     name = 'Unamed plugin'
     description = ''
     icon = 'fas fa-plugin'
+    # The group the plugin is listed under on the home page
+    category = 'Other'
     abstract_class = False
     disabled = False
     action_parameters = []
@@ -179,6 +233,13 @@ class BasePlugin:
         plugin hides here the secrets its own fields carry (passwords in a CSV, say)"""
         return data
 
+    def preview(self, servers: List[Server], data: dict) -> dict:
+        """What the action would do on each server with this form, before it runs: `{servers: [previewEntry(…)]}`,
+        in the order of `servers`. Raise PreviewError for a form that can't be previewed. A plugin defining it is
+        run from the UI only after its preview: the run targets the servers with changes, and the job's data carries
+        the changes picked (`preview_selection`, see `selectionFor`)"""
+        return {'servers': []}
+
     def introspection(self):
         return {
             'view': type(self).view != BasePlugin.view,
@@ -187,6 +248,7 @@ class BasePlugin:
             'action': type(self).action != BasePlugin.action,
             'quickAction': type(self).quickAction != BasePlugin.quickAction,
             'dynamicParameters': type(self).actionParameters != BasePlugin.actionParameters,
+            'preview': type(self).preview != BasePlugin.preview,
         }
 
 
@@ -208,6 +270,24 @@ class BasePlugin:
 
 def getPluginFromID(loadedPlugins: list, pluginID: str):
     return next((plugin for plugin in loadedPlugins if plugin['id'] == pluginID), None)
+
+
+# A plugin runs only for the users who enabled it (`Plugins.enabled_plugins`), whichever way it is asked for: the
+# web UI, the API, a job retried or still queued after the plugin was turned off
+
+def isEnabledFor(user_id: int, plugin) -> bool:
+    from application.models.userSettings import enabledPluginIds
+    return plugin['id'] in enabledPluginIds(user_id)
+
+
+def enabledFor(loadedPlugins: list, user_id: int) -> list:
+    from application.models.userSettings import enabledPluginIds
+    enabled = set(enabledPluginIds(user_id))
+    return [plugin for plugin in loadedPlugins if plugin['id'] in enabled]
+
+
+def notEnabledMessage(plugin) -> str:
+    return f"Plugin `{plugin['name']}` is not enabled: turn it on from the home page first"
 
 def getAllIndexValues(loadedPlugins: list, servers: List[Server]) -> dict:
     indexValues = defaultdict(dict)
@@ -253,6 +333,9 @@ def doAction(server: Server, plugin, data: Optional[dict]) -> dict:
 
 def getActionParameters(plugin, servers: List[Server]) -> dict:
     return plugin['instance'].actionParameters(servers)
+
+def getPreview(plugin, servers: List[Server], data: dict) -> dict:
+    return plugin['instance'].preview(servers, data)
 
 def doQuickAction(server: Server, plugin, data: Optional[dict]) -> dict:
     pluginInstance = plugin['instance']

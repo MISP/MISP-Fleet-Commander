@@ -1,8 +1,8 @@
 """Baseline drift: how a server compares with each rule of its fleet's baseline, and the health issues that follow.
 
 Settings are read from the snapshot's diagnostics and the version from the connection test, as for the other
-rules. Taxonomies, galaxies and object templates come from `baselineState`, a compact listing the full refresh adds
-to the snapshot when the fleet's baseline has rules of these types:
+rules. Taxonomies, warninglists, galaxies and object templates come from `baselineState`, a compact listing the full
+refresh adds to the snapshot when the fleet's baseline has rules of these types:
 
     {"timestamp": 1700000000,
      "taxonomies": {"items": {"tlp": {"enabled": true}}},
@@ -33,6 +33,7 @@ STATES = (MATCH, DRIFT, UNKNOWN)
 # Rule type → its section in `baselineState`
 CONTENT_SECTIONS = {
     "taxonomy_enabled": "taxonomies",
+    "warninglist_enabled": "warninglists",
     "galaxy_enabled": "galaxies",
     "object_template_active": "objectTemplates",
     "organisation": "organisations",
@@ -41,6 +42,7 @@ CONTENT_SECTIONS = {
 }
 CONTENT_NOUNS = {
     "taxonomies": "taxonomies",
+    "warninglists": "warninglists",
     "galaxies": "galaxies",
     "objectTemplates": "object templates",
     "organisations": "organisations",
@@ -56,6 +58,7 @@ COMPARATOR_WORDS = {"eq": "", "gte": "at least ", "lte": "at most "}
 # Rule type → (noun, word when on, word when off)
 CONTENT_WORDS = {
     "taxonomy_enabled": ("Taxonomy", "enabled", "disabled"),
+    "warninglist_enabled": ("Warninglist", "enabled", "disabled"),
     "galaxy_enabled": ("Galaxy", "enabled", "disabled"),
     "object_template_active": ("Object template", "active", "inactive"),
 }

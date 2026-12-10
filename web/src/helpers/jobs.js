@@ -32,6 +32,7 @@ export const JOB_KIND_LABELS = {
     mispql_query: "Query",
     event_trace: "Event trace",
     sync_link: "Sync link",
+    sync_now: "Pull / push now",
 }
 
 // The jobs list's status filter: groups of statuses, as the API takes them (comma-separated)

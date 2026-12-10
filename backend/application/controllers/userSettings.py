@@ -34,7 +34,13 @@ def view(loggedUser, id):
 @BPuserSetting.route('/user-settings/get-for-user/<int:user_id>/<string:setting_name>', methods=['GET'])
 @token_required
 def getForUser(loggedUser, user_id, setting_name):
-    userSetting = userSettingsModel.getForUser(targetUserId(loggedUser, user_id), setting_name)
+    """The setting as the user saved it. A setting never saved has no value of its own: 404, like an unknown one"""
+    user_id = targetUserId(loggedUser, user_id)
+    if setting_name not in userSettingsModel.VALID_SETTING_NAMES:
+        return jsonify({'error': f'Unknown setting `{setting_name}`'}), 404
+    userSetting = userSettingsModel.getForUser(user_id, setting_name)
+    if userSetting is None:
+        return jsonify({'error': f'Setting `{setting_name}` was never saved for this user'}), 404
     return userSettingSchema.dump(userSetting)
 
 
@@ -101,5 +107,11 @@ def getSettingConfig(loggedUser):
 @token_required
 def togglePlugin(loggedUser, pluginName):
     """Enable the given plugin for the logged user"""
+    import application
+    from application.models.plugins import getPluginFromID
+    # A plugin removed since it was enabled can still be turned off
+    if getPluginFromID(application.loadedPlugins or [], pluginName) is None \
+            and pluginName not in userSettingsModel.enabledPluginIds(loggedUser.id):
+        return jsonify({'error': f'Unknown plugin `{pluginName}`'}), 404
     enabledPlugins = userSettingsModel.togglePlugin(loggedUser.id, pluginName)
     return jsonify(enabledPlugins)

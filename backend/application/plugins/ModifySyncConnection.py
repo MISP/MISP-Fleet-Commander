@@ -15,6 +15,7 @@ class ModifySyncConnection(BasePlugin):
     name = 'Modify Sync Connection'
     description = 'Modifies the synchronisation configuration of the sync connections matching a filter.'
     icon = 'fas fa-network-wired'
+    category = 'Synchronisation'
     action_parameters = [
         PluginResponse.genActionParameter('url_index_filters', 'text', 'Sync connections', 'Part of the name or URL of the sync connections to change (case-insensitive), or `*` for all of them', 'misp.example.org'),
         PluginResponse.genActionParameter('payload', 'textarea', 'Synchronisation JSON', 'The fields to change; the others are left as they are', '{"push": 1}'),

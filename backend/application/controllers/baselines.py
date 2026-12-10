@@ -116,7 +116,8 @@ def drift(user, fleet_id):
 @BPbaselines.route('/baselines/fleet/<int:fleet_id>/check', methods=['POST'])
 @token_required
 def check(user, fleet_id):
-    """Lists again, in the background, the taxonomies, galaxies and object templates the rules need on every server
+    """Lists again, in the background, the taxonomies, warninglists, galaxies and object templates the rules need on
+    every server
     of the fleet (settings and versions come with the usual refresh). Answers 202 with the servers checked"""
     try:
         return jsonify(baselineDrift.checkFleet(user, fleet_id)), 202
@@ -157,8 +158,8 @@ def remediate(user, fleet_id):
 @token_required
 def reference(user, server_id):
     """What one of the user's servers could give a baseline: `settings` from its last refresh (secrets left out),
-    and `content` (taxonomies, galaxies, object templates by rule type) listed from MISP now. A server that cannot be
-    reached gives what it listed last (`source: snapshot`) or the reason"""
+    and `content` (taxonomies, warninglists, galaxies, object templates by rule type) listed from MISP now. A server
+    that cannot be reached gives what it listed last (`source: snapshot`) or the reason"""
     try:
         return jsonify(baselineReference.referenceForUser(user, server_id))
     except baselineModel.BaselineError as e:

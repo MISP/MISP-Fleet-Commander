@@ -54,13 +54,30 @@ def test_the_slim_copy_cuts_the_diagnostics_and_keeps_every_other_section():
         if name != "serverSettings":
             assert cut[name] == full[name]
     settings = cut["serverSettings"]
-    assert set(settings) == {key for key in STATUS_SERVER_SETTINGS if key in full["serverSettings"]} | {"finalSettings"}
+    assert set(settings) == {key for key in STATUS_SERVER_SETTINGS if key in full["serverSettings"]} | {
+        "finalSettings", "dbSchemaDiagnostics"}
     assert len(settings["finalSettings"]) == len(full["serverSettings"]["finalSettings"])
     for kept, entry in zip(settings["finalSettings"], full["serverSettings"]["finalSettings"]):
         assert kept == {field: entry[field] for field in SLIM_SETTING_FIELDS if field in entry}
     assert len(json.dumps(slimmed)) < len(json.dumps(SNAPSHOT)) / 2
     # The snapshot it was made from is left as it was
     assert SNAPSHOT["query_result"]["serverSettings"]["finalSettings"][0].keys() > {"setting", "value"}
+
+
+def test_the_slim_copy_keeps_the_state_of_database_updates_only():
+    from application.snapshotCopies import slim
+    schema = {"actual_db_version": "159", "expected_db_version": "159", "update_locked": True, "remaining_lock_time": 60,
+              "update_fail_number_reached": False, "migrations_pending": 1, "migrations_pending_ids": ["m1"],
+              "migrations_failed": 0, "migrations_failed_ids": [], "error": "", "migrations_applied": 10,
+              "columnPerTable": {"users": ["id"]}, "indexes": {"users": {"id": True}}, "checked_table_column": ["x"],
+              "diagnostic": {"galaxies": [{"column_name": "distribution"}]}, "dataSource": "Database/Mysql"}
+    kept = slim(withSection(SNAPSHOT, "serverSettings", {"dbSchemaDiagnostics": schema}))
+    assert kept["query_result"]["serverSettings"]["dbSchemaDiagnostics"] == {
+        key: schema[key] for key in ("actual_db_version", "expected_db_version", "update_locked", "remaining_lock_time",
+                                     "update_fail_number_reached", "migrations_pending", "migrations_pending_ids",
+                                     "migrations_failed", "migrations_failed_ids", "error")}
+    absent = slim(withSection(SNAPSHOT, "serverSettings", {"version": {"current": "v2.5.52"}}))
+    assert "dbSchemaDiagnostics" not in absent["query_result"]["serverSettings"]
 
 
 @pytest.mark.parametrize("answer", [{"error": "Timed out"}, {"_status_code": 500, "message": "Internal error",

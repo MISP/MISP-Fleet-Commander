@@ -221,6 +221,7 @@ const SECTION_LABELS = {
     version_min: "MISP version",
     setting: "Settings",
     taxonomy_enabled: "Taxonomies",
+    warninglist_enabled: "Warninglists",
     galaxy_enabled: "Galaxies",
     object_template_active: "Object templates",
     organisation: "Organisations",

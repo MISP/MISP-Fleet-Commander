@@ -14,7 +14,7 @@
             <div class="baseline-empty-icon" aria-hidden="true"><i class="fas fa-ruler-combined"></i></div>
             <h2 id="baseline-empty-title" class="baseline-empty-title">No baseline for this fleet yet</h2>
             <p class="baseline-empty-text">
-                A baseline lists the settings, taxonomies, galaxies, object templates, organisations, sharing groups and custom galaxies every server of the fleet should have.
+                A baseline lists the settings, taxonomies, warninglists, galaxies, object templates, organisations, sharing groups and custom galaxies every server of the fleet should have.
                 Servers that drift from it show here, in Needs attention and in the fleet table.
             </p>
             <div class="baseline-empty-actions">
@@ -56,7 +56,7 @@
                         size="sm"
                         variant="outline-secondary"
                         :disabled="checking"
-                        title="List the taxonomies, galaxies, object templates, organisations and sharing groups of every server again"
+                        title="List the taxonomies, warninglists, galaxies, object templates, organisations and sharing groups of every server again"
                         @click="checkContent"
                     >
                         <i :class="['fas fa-rotate mr-1', { 'fa-spin': checking }]" aria-hidden="true"></i>Check content

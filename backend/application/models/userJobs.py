@@ -12,7 +12,7 @@ import application.models.jobRunner as jobRunner
 import application.models.jobs as jobModel
 from application.DBModels import Fleet, Job, JobResult, Server, db
 from application.models.jobUnits import isRelativePath
-from application.models.plugins import getPluginFromID
+from application.models.plugins import getPluginFromID, isEnabledFor, notEnabledMessage
 
 # Kinds a client may start on several servers. Others are recorded by the app itself (single-server writes) or
 # started by features of their own (baseline remediation)
@@ -56,8 +56,13 @@ def ownedServers(user, server_ids: List[int]) -> List[Server]:
     return [byId[server_id] for server_id in server_ids]
 
 
-def checkParams(kind: str, params) -> Tuple[dict, str]:
-    """(params, default title stem). Refuses what could not run on any server"""
+def checkPluginEnabled(user, plugin) -> None:
+    if not isEnabledFor(user.id, plugin):
+        raise JobError(notEnabledMessage(plugin), 403)
+
+
+def checkParams(kind: str, params, user=None) -> Tuple[dict, str]:
+    """(params, default title stem). Refuses what could not run on any server, and plugins `user` did not enable"""
     if not isinstance(params, dict):
         raise JobError('`params` must be an object')
     if kind in ('plugin_action', 'plugin_quick_action'):
@@ -67,6 +72,8 @@ def checkParams(kind: str, params) -> Tuple[dict, str]:
             raise JobError(f"Unknown plugin `{params.get('plugin_id')}`")
         if not plugin.get('features', {}).get('quickAction' if quick else 'action'):
             raise JobError(f"Plugin `{plugin['id']}` has no {'quick action' if quick else 'action'}")
+        if user is not None:
+            checkPluginEnabled(user, plugin)
         if params.get('data') is not None and not isinstance(params.get('data'), dict):
             raise JobError('`params.data` must be an object')
         label = plugin['quickActionMeta']['quickActionName'] if quick else plugin['name']
@@ -115,7 +122,7 @@ def createForUser(user, kind, server_ids, params, title=None) -> Job:
     if kind not in API_KINDS:
         raise JobError(f"`kind` must be one of: {', '.join(API_KINDS)}")
     servers = ownedServers(user, parseServerIds(server_ids))
-    params, stem = checkParams(kind, params if params is not None else {})
+    params, stem = checkParams(kind, params if params is not None else {}, user=user)
     if title is not None and not isinstance(title, str):
         raise JobError('`title` must be a text')
     title = (title or '').strip() or defaultTitle(stem, servers)
@@ -249,6 +256,10 @@ def retry(user, job_id, only_failed=True) -> Job:
     job = getOwnForUser(user, job_id)
     if job.status in UNFINISHED:
         raise JobError('This job is still running', 409)
+    if job.kind in ('plugin_action', 'plugin_quick_action'):
+        plugin = getPluginFromID(application.loadedPlugins or [], (job.secret_params or {}).get('plugin_id'))
+        if plugin is not None:
+            checkPluginEnabled(user, plugin)
     # A sync link's servers depend on each other: it runs again on all of them, checking first what is there now
     together = job.kind == 'sync_link'
     rows = [row for row in job.results if row.server_id is not None

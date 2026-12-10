@@ -9,6 +9,7 @@ class UpToDate(BasePlugin):
     name = 'Up-To-Date'
     description = 'Check if the server is up-to-date based on the latest GitHub release'
     icon = 'far fa-arrow-alt-circle-up'
+    category = 'Server state'
     githubURL = GITHUB_LATEST_RELEASE_URL
 
     def view(self, server: Server, data: Optional[dict] = {}) -> PluginResponse:

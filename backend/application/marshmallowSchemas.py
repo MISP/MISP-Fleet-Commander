@@ -128,6 +128,7 @@ class PluginSchema(Schema):
     name = fields.Str()
     filename = fields.Str()
     icon = fields.Str()
+    category = fields.Str()
     description = fields.Str()
     features = fields.Dict()
     action_parameters = fields.List(fields.Dict())

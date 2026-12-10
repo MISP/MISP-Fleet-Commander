@@ -3,10 +3,11 @@
 that both behave the same. Every function raises MispOpError with a readable reason when MISP cannot be reached,
 refuses the request or answers something unexpected"""
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
-from application.controllers.utils import mispGetRequest, mispPostRequest, mispRequestError, responseJson
+from application.controllers.utils import (MISP_CONNECT_TIMEOUT, mispGetRequest, mispPostRequest, mispRawRequest,
+                                          mispRequestError, responseJson)
 
 
 class MispOpError(Exception):
@@ -26,7 +27,10 @@ def checked(result, context: Optional[str] = None):
 
 
 def records(data, model: str, what: str, response=None) -> list:
-    """The records of a MISP index answer (`[{model: {…}}, …]`), already decoded"""
+    """The records of a MISP index answer (`[{model: {…}}, …]`), already decoded. A few indexes wrap that list
+    (`{"Warninglists": [...]}`)"""
+    if isinstance(data, dict) and isinstance(data.get(f'{model}s'), list):
+        data = data[f'{model}s']
     if not isinstance(data, list) or any(not isinstance(entry, dict) or model not in entry for entry in data):
         raise MispOpError(f'Could not list the {what}: unexpected answer', response)
     return [entry[model] for entry in data]
@@ -67,8 +71,9 @@ def uuidKey(uuid) -> str:
     return str(uuid).strip().lower()
 
 
-def post(server, url: str, payload: Optional[dict] = None):
-    return checked(mispPostRequest(server, url, payload or {}, rawResponse=True, nocache=True))
+def post(server, url: str, payload: Optional[dict] = None, timeout=None):
+    """`timeout`: for the few requests MISP takes long to answer (see `mispTimeout`)"""
+    return checked(mispPostRequest(server, url, payload or {}, rawResponse=True, nocache=True, timeout=timeout))
 
 
 # Taxonomies, by namespace
@@ -185,6 +190,100 @@ def setObjectTemplateActive(server, uuid: str, active: bool, templates: Optional
         raise MispOpError(f"MISP reports the template {'active' if now else 'inactive'}: it changed in the meantime, "
                           f"run the action again")
     return True
+
+
+# Warninglists, by name, lowercased: they have no UUID, and MISP itself matches them by name when updating
+
+WARNINGLIST_INDEX = ('/warninglists/index', 'Warninglist', 'warninglists')
+# MISP rebuilds the cache of every list it turns on or off before answering: some lists hold hundreds of thousands
+# of entries
+WARNINGLIST_TOGGLE_TIMEOUT = (MISP_CONNECT_TIMEOUT, 300)
+
+
+def warninglistKey(name) -> str:
+    return str(name or '').strip().lower()
+
+
+def warninglists(server) -> Dict[str, dict]:
+    return parseWarninglists(listing(server, *WARNINGLIST_INDEX))
+
+
+def parseWarninglists(warninglistRecords: list) -> Dict[str, dict]:
+    """name (lowercased) → {id, name, enabled, category, type, default, description, version, entries}"""
+    return {
+        warninglistKey(warninglist.get('name')): {
+            'id': int(warninglist['id']),
+            'name': warninglist.get('name') or '',
+            'enabled': flag(warninglist.get('enabled')),
+            'category': warninglist.get('category') or '',
+            'type': warninglist.get('type') or '',
+            'default': flag(warninglist.get('default', True)),
+            'description': warninglist.get('description') or '',
+            'version': number(warninglist.get('version')),
+            'entries': number(warninglist.get('warninglist_entry_count')),
+        }
+        for warninglist in warninglistRecords if warninglist.get('name')
+    }
+
+
+def setWarninglistsEnabled(server, ids: List[int], enabled: bool) -> str:
+    """MISP's message (`3 warninglist(s) enabled`). Sent by id: MISP's `name` parameter is a LIKE pattern, where `_`
+    and `%` match other lists. MISP answers `saved: true` as soon as one list was saved, so the caller reads the
+    lists again to know which ones are as asked"""
+    response = post(server, '/warninglists/toggleEnable', {'id': [int(i) for i in ids], 'enabled': bool(enabled)},
+                    timeout=WARNINGLIST_TOGGLE_TIMEOUT)
+    answer = responseJson(response)
+    if not isinstance(answer, dict):
+        raise MispOpError('Unexpected answer from MISP', response)
+    if not flag(answer.get('saved')):
+        reason = answer.get('errors') or answer.get('success') or 'MISP did not save them'
+        raise MispOpError(str(reason), response)
+    return str(answer.get('success') or '')
+
+
+# Libraries (taxonomies, galaxies, object templates, warninglists, noticelists): MISP loads the versions found on
+# its own disk, newer than the ones it holds
+
+# A galaxy update reads every cluster file of the library
+LIBRARY_UPDATE_TIMEOUT = (MISP_CONNECT_TIMEOUT, 600)
+
+
+def updateLibrary(server, url: str) -> str:
+    """MISP's message (`Successfully updated 3 taxonomy libraries.`), or '' when the answer carries none: the object
+    template update answers with a redirect to their index, whatever it did. The redirect is not followed: it points
+    at MISP's own base URL, which MFC may not reach under that name"""
+    response = checked(mispRawRequest(server, 'POST', url, {}, timeout=LIBRARY_UPDATE_TIMEOUT, allow_redirects=False))
+    if response.is_redirect:
+        return ''
+    answer = responseJson(response)
+    if isinstance(answer, dict):
+        message = answer.get('message') or answer.get('name')
+        return message if isinstance(message, str) else ''
+    return ''
+
+
+# Background workers
+
+def workers(server) -> Dict[str, Any]:
+    """queue → `{workers: [{pid, alive, ok, …}], jobCount, ok}` and a few flags (`controls`, `supervisord_status`…),
+    as `/servers/getWorkers` answers. With background jobs off, MISP answers a list saying so"""
+    response = checked(mispGetRequest(server, '/servers/getWorkers', {}, rawResponse=True, nocache=True),
+                       'Could not read the workers')
+    data = responseJson(response)
+    if isinstance(data, list):
+        reason = data[0] if data and isinstance(data[0], str) else 'Background jobs not enabled'
+        raise MispOpError(f'{reason}: MISP has no workers to restart', response)
+    if not isinstance(data, dict):
+        raise MispOpError('Could not read the workers: unexpected answer', response)
+    return data
+
+
+def restartDeadWorkers(server) -> None:
+    """MISP answers as soon as it asked its process manager: the workers start afterwards"""
+    try:
+        post(server, '/servers/restartDeadWorkers')
+    except MispOpError as e:
+        raise MispOpError(f'Could not restart the workers: {e.message}', e.response)
 
 
 # Roles, by id
